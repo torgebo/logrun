@@ -5,7 +5,8 @@ These checks show the feature working from end to end. Details are in
 
 ## Prerequisites
 
-- Rust 1.101 (installed automatically through `rust-toolchain.toml`) and a C compiler
+- `rustup`, which installs Rust 1.101 automatically, and a C compiler for musl: the packages `gcc`
+  and `musl-tools` on Debian and Ubuntu, `gcc` and `musl-dev` on Alpine
 - The `sqlite3` command-line client, version 3.38 or newer
 - Linux
 
@@ -13,7 +14,7 @@ These checks show the feature working from end to end. Details are in
 
 ```sh
 cargo build --release
-export PATH="$PWD/target/release:$PATH"
+export PATH="$PWD/target/x86_64-unknown-linux-musl/release:$PATH"
 export LOGRUN_STORE_PATH="$(mktemp -d)/logrun.db"
 ```
 

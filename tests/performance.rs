@@ -6,7 +6,7 @@
 mod common;
 
 use common::{Place, run, wait_until};
-use logrun::limits::MEBIBYTE;
+use logrun::limits::{self, MEBIBYTE};
 use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -196,8 +196,10 @@ fn memory_does_not_grow_with_the_output() {
     }
 }
 
-/// Goal: SC-009: the store stays within 1 GiB while 5 GiB are recorded, and only the oldest runs go.
-/// Method: record 80 runs of 64 MiB each, and look at the files after each run.
+/// Goal: SC-009: the store stays within 1 GiB while 5 GiB are recorded, and only the oldest runs
+/// go. Method: record 80 runs of 64 MiB each, and look at the files after each run. The runs may
+/// wait for the disk as long as they need. By default, a run on a very slow disk leaves cleaning up
+/// to the next one, and the store is too large until then.
 #[test]
 #[ignore = "measures a release build"]
 fn the_store_keeps_to_its_limit() {
@@ -214,6 +216,7 @@ fn the_store_keeps_to_its_limit() {
     for _ in 0..RUNS {
         let mut command = place.logrun(&["head", "-c", &size.to_string(), "/dev/zero"]);
         command.env("LOGRUN_STORE_SIZE_MIB_MAX", "1024").stdout(Stdio::null());
+        command.env("LOGRUN_STORAGE_WAIT_MS_MAX", limits::STORAGE_WAIT_MS_MAX.to_string());
         durations.push(time(&mut command));
         largest = largest.max(store_size());
         assert!(largest <= store_size_max, "{largest} bytes");

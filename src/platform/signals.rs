@@ -110,7 +110,8 @@ pub struct Signals {
     reader: Descriptor,
     /// Kept open for the handler.
     _writer: Descriptor,
-    original_mask: libc::sigset_t,
+    /// Signals that were blocked when the tool started. Bit `n - 1` stands for signal `n`.
+    original_mask: u64,
     original_actions: [libc::sigaction; HANDLED.len()],
 }
 
@@ -127,6 +128,8 @@ impl Signals {
         reader.set_nonblocking()?;
         writer.set_nonblocking()?;
         EVENTS.store(writer.number(), Ordering::SeqCst);
+        // Read before the first handler is installed, because musl then unblocks 33 and 34.
+        let original_mask = system::change_signal_mask(libc::SIG_BLOCK, 0);
         let mut original_actions = [default_action(); HANDLED.len()];
         for (index, signal) in HANDLED.into_iter().enumerate() {
             let original = replace_action(signal, None)?;
@@ -139,7 +142,7 @@ impl Signals {
         }
         // A signal that is blocked here would never be passed on. The command still starts with
         // the original mask and finds the signal blocked.
-        let original_mask = change_mask(libc::SIG_UNBLOCK, &set_of(&HANDLED));
+        system::change_signal_mask(libc::SIG_UNBLOCK, mask_of(&HANDLED));
         assert!(reader.number() != writer.number());
         assert_eq!(EVENTS.load(Ordering::SeqCst), writer.number());
         Ok(Self { reader, _writer: writer, original_mask, original_actions })
@@ -153,11 +156,12 @@ impl Signals {
         self.reader.number()
     }
 
+    /// The signals that were blocked when the tool started, for starting the command.
     #[must_use]
-    pub fn original_mask(&self) -> &libc::sigset_t {
+    pub fn original_mask(&self) -> libc::sigset_t {
         assert!(self.reader.number() > 2);
         assert!(EVENTS.load(Ordering::Relaxed) >= 0);
-        &self.original_mask
+        system::signal_set(self.original_mask)
     }
 
     /// The next signal, if there is one.
@@ -194,7 +198,7 @@ impl Signals {
         for (index, signal) in HANDLED.into_iter().enumerate() {
             replace_action(signal, Some(&self.original_actions[index]))?;
         }
-        change_mask(libc::SIG_SETMASK, &self.original_mask);
+        system::change_signal_mask(libc::SIG_SETMASK, self.original_mask);
         let previous = EVENTS.swap(-1, Ordering::SeqCst);
         assert_eq!(previous, self._writer.number());
         assert_eq!(self.original_actions.len(), HANDLED.len());
@@ -248,45 +252,27 @@ fn replace_action(
     Ok(previous)
 }
 
-fn set_of(signals: &[i32]) -> libc::sigset_t {
+/// The mask that contains the given signals.
+fn mask_of(signals: &[i32]) -> u64 {
     assert!(!signals.is_empty());
-    // SAFETY: a set may be all zeros before it is initialized.
-    let mut set: libc::sigset_t = unsafe { std::mem::zeroed() };
-    // SAFETY: the set is writable, and all signals are valid.
-    unsafe {
-        libc::sigemptyset(&raw mut set);
-        for signal in signals {
-            let result = libc::sigaddset(&raw mut set, *signal);
-            assert_eq!(result, 0, "the signal exists");
-        }
+    let mut mask = 0;
+    for signal in signals {
+        assert!(*signal > 0);
+        assert!(*signal <= 64);
+        mask |= 1_u64 << (signal - 1);
     }
-    set
+    mask
 }
 
-fn change_mask(operation: libc::c_int, set: &libc::sigset_t) -> libc::sigset_t {
-    let operations = [libc::SIG_SETMASK, libc::SIG_BLOCK, libc::SIG_UNBLOCK];
-    assert!(operations.contains(&operation));
-    // SAFETY: a set may be all zeros before it is initialized.
-    let mut previous: libc::sigset_t = unsafe { std::mem::zeroed() };
-    // SAFETY: both sets are valid.
-    let result = unsafe { libc::pthread_sigmask(operation, set, &raw mut previous) };
-    assert_eq!(result, 0, "the operation and the sets are valid");
-    previous
-}
-
-/// Runs an action with all signals blocked. A thread started by it never receives a signal.
+/// Runs an action with all signals blocked. A thread started by it never receives a signal. This
+/// includes the signals with which C libraries reach every thread. They need them only to change
+/// the user of a program and to cancel threads, which the tool never does.
 pub fn with_all_blocked<T>(action: impl FnOnce() -> T) -> T {
-    // SAFETY: a set may be all zeros before it is initialized.
-    let mut all: libc::sigset_t = unsafe { std::mem::zeroed() };
-    // SAFETY: the set is writable.
-    let result = unsafe { libc::sigfillset(&raw mut all) };
-    assert_eq!(result, 0);
-    let original = change_mask(libc::SIG_SETMASK, &all);
+    let original = system::change_signal_mask(libc::SIG_SETMASK, u64::MAX);
     let outcome = action();
-    let replaced = change_mask(libc::SIG_SETMASK, &original);
-    // SAFETY: the set was filled by the call above, and the signal exists.
-    let was_blocked = unsafe { libc::sigismember(&raw const replaced, libc::SIGTERM) };
-    assert_eq!(was_blocked, 1, "the action has left the signals blocked");
+    let replaced = system::change_signal_mask(libc::SIG_SETMASK, original);
+    let example = mask_of(&[libc::SIGTERM]);
+    assert_eq!(replaced & example, example, "the action has left the signals blocked");
     outcome
 }
 
@@ -319,8 +305,8 @@ pub fn end_by(signal: i32) {
     }
     if signal != libc::SIGKILL {
         // An error means that the signal cannot be received, and the caller deals with that.
-        let _ = replace_action(signal, Some(&default_action()));
-        change_mask(libc::SIG_UNBLOCK, &set_of(&[signal]));
+        let _ = system::reset_signal_action(signal);
+        system::change_signal_mask(libc::SIG_UNBLOCK, mask_of(&[signal]));
     }
     let _ = raise(signal);
 }

@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{ALL_SHOWN, LOGRUN, Place, Shown, User, run, text};
+use common::{ALL_SHOWN, LOGRUN, Place, Shown, User, require, run, text};
 use std::time::Duration;
 
 /// Goal: acceptance scenario 6, and each stream on its own: the command sees a terminal exactly
@@ -47,6 +47,7 @@ fn records_hold_unaltered_output() {
 fn window_size_changes_reach_the_command() {
     let place = Place::new("window");
     let script = "trap 'stty size <&2; exit' WINCH; stty size <&1; while :; do sleep 0.01; done";
+    require("bash");
     let mut user = User::start(&place, &[LOGRUN, "bash", "-c", script], ALL_SHOWN);
     user.wait_for("24 80");
     user.resize(50, 132);
@@ -61,6 +62,7 @@ fn less_redraws_after_a_size_change() {
     let place = Place::new("less-window");
     let file = place.directory.join("lines");
     std::fs::write(&file, "line\n".repeat(200)).unwrap();
+    require("less");
     let mut user = User::start(&place, &[LOGRUN, "less", "lines"], ALL_SHOWN);
     user.wait_for("line");
     user.wait_for_calm();
@@ -111,65 +113,104 @@ fn hidden_input_stays_hidden() {
     assert!(!user.shows("secret"), "{}", user.screen_text());
 }
 
-struct FullScreen {
-    arguments: &'static [&'static str],
-    /// Appears when the program is ready for keys.
-    ready: &'static str,
-    /// Must have an effect at once: no line end is needed.
-    keys: &'static [u8],
-}
-
-const FULL_SCREEN: &[FullScreen] = &[
-    FullScreen { arguments: &["less", "/etc/services"], ready: "tcp", keys: b"q" },
-    FullScreen { arguments: &["sh", "-c", "seq 1 1000 | less"], ready: "23", keys: b"q" },
-    FullScreen { arguments: &["more", "/etc/services"], ready: "More", keys: b"q" },
-    FullScreen { arguments: &["man", "ls"], ready: "list directory", keys: b"q" },
-    FullScreen { arguments: &["vi", "-u", "NONE", "file"], ready: "~", keys: b":q\r" },
-    FullScreen { arguments: &["vim", "-u", "NONE", "file"], ready: "~", keys: b":q\r" },
-    FullScreen { arguments: &["nano", "file"], ready: "Exit", keys: b"\x18" },
-    FullScreen { arguments: &["htop"], ready: "Quit", keys: b"q" },
-    FullScreen { arguments: &["top"], ready: "Tasks", keys: b"q" },
-    FullScreen { arguments: &["git", "log"], ready: "commit", keys: b"q" },
-];
-
-fn is_installed(program: &str) -> bool {
-    let place = std::env::var_os("PATH").unwrap();
-    std::env::split_paths(&place).any(|directory| directory.join(program).exists())
-}
-
 /// Creates a repository with enough history for `git log` to need a pager.
 fn create_history(place: &Place) {
+    require("git");
     let script = "git init -q . && for i in $(seq 1 20); do
         git -c user.name=n -c user.email=e@example.org commit -q --allow-empty -m $i; done";
     let output = run(place.command("sh").args(["-c", script]));
     assert!(output.status.success(), "{}", text(&output.stderr));
 }
 
-/// Goal: full-screen programs can be used (R2). Method: start each, wait until it has drawn its
-/// screen, and expect that one key press ends it and leaves the terminal in its first state.
+/// Starts a full-screen program (R2), waits until it has drawn its screen, which shows `ready`, and
+/// expects that the keys end it at once, without a line end, and leave the terminal in its first
+/// state.
+fn react_to_single_keys(place: &Place, arguments: &[&str], ready: &str, keys: &[u8]) {
+    require(arguments[0]);
+    let mut user = User::start(place, &[&[LOGRUN], arguments].concat(), ALL_SHOWN);
+    let before = user.modes();
+    user.wait_for(ready);
+    user.wait_for_calm();
+    user.press(keys);
+    let status = user.ends_within(Duration::from_secs(5));
+    let status = status.unwrap_or_else(|| panic!("it goes on:\n{}", user.screen_text()));
+    assert_eq!(status.code(), Some(0), "{}", user.screen_text());
+    assert!(user.modes() == before, "it left other modes");
+}
+
+/// Goal: `less` can be used. Method: see `react_to_single_keys`.
 #[test]
-fn full_screen_programs_react_to_single_keys() {
-    let place = Place::new("full-screen");
-    if is_installed("git") {
-        create_history(&place);
-    }
-    for program in FULL_SCREEN {
-        if !is_installed(program.arguments[0]) {
-            eprintln!("NOT TESTED: {} is not installed", program.arguments[0]);
-            continue;
-        }
-        let arguments = [&[LOGRUN], program.arguments].concat();
-        let mut user = User::start(&place, &arguments, ALL_SHOWN);
-        let before = user.modes();
-        user.wait_for(program.ready);
-        user.wait_for_calm();
-        user.press(program.keys);
-        let status = user.ends_within(Duration::from_secs(5));
-        let status = status
-            .unwrap_or_else(|| panic!("{:?} goes on:\n{}", program.arguments, user.screen_text()));
-        assert_eq!(status.code(), Some(0), "{:?}", program.arguments);
-        assert!(user.modes() == before, "{:?} left other modes", program.arguments);
-    }
+fn less_reacts_to_single_keys() {
+    let place = Place::new("less");
+    react_to_single_keys(&place, &["less", "/etc/services"], "tcp", b"q");
+}
+
+/// Goal: `less` can be used if it reads its text from a pipeline. Method: see
+/// `react_to_single_keys`.
+#[test]
+fn less_in_a_pipeline_reacts_to_single_keys() {
+    let place = Place::new("pipeline");
+    require("less");
+    react_to_single_keys(&place, &["sh", "-c", "seq 1 1000 | less"], "23", b"q");
+}
+
+/// Goal: `more` can be used. Method: see `react_to_single_keys`.
+#[test]
+fn more_reacts_to_single_keys() {
+    let place = Place::new("more");
+    react_to_single_keys(&place, &["more", "/etc/services"], "More", b"q");
+}
+
+/// Goal: `man` can be used. Method: see `react_to_single_keys`.
+#[test]
+fn man_reacts_to_single_keys() {
+    let place = Place::new("man");
+    react_to_single_keys(&place, &["man", "ls"], "list directory", b"q");
+}
+
+/// Goal: `vi` can be used, whichever variant of it is installed. Method: see
+/// `react_to_single_keys`.
+#[test]
+fn vi_reacts_to_single_keys() {
+    let place = Place::new("vi");
+    react_to_single_keys(&place, &["vi", "file"], "~", b":q\r");
+}
+
+/// Goal: `vim` can be used. Method: see `react_to_single_keys`.
+#[test]
+fn vim_reacts_to_single_keys() {
+    let place = Place::new("vim");
+    react_to_single_keys(&place, &["vim", "-u", "NONE", "file"], "~", b":q\r");
+}
+
+/// Goal: `nano` can be used. Method: see `react_to_single_keys`.
+#[test]
+fn nano_reacts_to_single_keys() {
+    let place = Place::new("nano");
+    react_to_single_keys(&place, &["nano", "file"], "Exit", b"\x18");
+}
+
+/// Goal: `htop` can be used. Method: see `react_to_single_keys`.
+#[test]
+fn htop_reacts_to_single_keys() {
+    let place = Place::new("htop");
+    react_to_single_keys(&place, &["htop"], "Quit", b"q");
+}
+
+/// Goal: `top` can be used. Method: see `react_to_single_keys`.
+#[test]
+fn top_reacts_to_single_keys() {
+    let place = Place::new("top");
+    react_to_single_keys(&place, &["top"], "Tasks", b"q");
+}
+
+/// Goal: `git log` can be used, which starts a pager itself. Method: see `react_to_single_keys`.
+#[test]
+fn git_log_reacts_to_single_keys() {
+    let place = Place::new("git-log");
+    require("less");
+    create_history(&place);
+    react_to_single_keys(&place, &["git", "log"], "commit", b"q");
 }
 
 /// Goal: keys typed before and after a full-screen program are not lost. Method: use `less` twice

@@ -8,7 +8,9 @@ code or signal, colours and pagers at a terminal, Ctrl-C and Ctrl-Z.
 logrun make test
 ```
 
-It runs on Linux (x86_64 and aarch64). macOS is planned for a later release.
+It is a single file that runs on every Linux system on x86_64 or aarch64 whose supplier still
+maintains it: with glibc, with musl such as Alpine, or without any C library. Nothing else has to be
+installed. macOS is planned for a later release.
 
 > **Secrets:** Arguments and output are stored as they are, including passwords and tokens in
 > them. Only your user can read the store. Standard input and environment variables are not
@@ -16,12 +18,36 @@ It runs on Linux (x86_64 and aarch64). macOS is planned for a later release.
 
 ## Install
 
-You need a C compiler and Rust. The right version of Rust is installed automatically if you use
-`rustup`.
+You need `rustup` and a C compiler for musl:
+
+| System | Packages |
+|--------|----------|
+| Debian, Ubuntu | `rustup gcc musl-tools` |
+| Alpine | `rustup gcc musl-dev` |
+
+On Alpine, the package `rustup` contains only the installer. Run it once:
+
+```sh
+rustup-init
+. "$HOME/.cargo/env"
+```
+
+Then build the program. The right version of Rust is installed automatically.
 
 ```sh
 cargo install --path .
 ```
+
+This puts `logrun` into Cargo's folder for programs. `cargo build --release` creates the same file
+in `target/x86_64-unknown-linux-musl/release/`. You can copy it to other systems. If you pass it
+on, [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md) has to go with it.
+
+- **On an ARM computer**, first run `export CARGO_BUILD_TARGET=aarch64-unknown-linux-musl`. The
+  folder is then `target/aarch64-unknown-linux-musl/release/`.
+- **If the C compiler is missing**, the build stops with `failed to find tool
+  "x86_64-linux-musl-gcc"`.
+- **If you have built an earlier version in this folder**, run `cargo clean` once. Otherwise an old
+  program that needs glibc stays in `target/release/`.
 
 To look at records you need a SQLite client, for example `sqlite3` version 3.38 or newer.
 
@@ -186,9 +212,25 @@ These three can be changed with the settings above. The following are fixed:
   to 45 ms on an SSD.
 - When several commands in a row print a lot without a pause in between, the end of one of them
   can take a few seconds longer, because the log has to be merged.
+- If the disk is so slow that a run uses up its 5 seconds for storage while it cleans up, the store
+  can be larger than its limit until a later run has the time to finish that.
 - Copying `logrun.db` while its `-wal` file exists loses the newest records. Copy both, or use the
   `.backup` command of `sqlite3`.
 - Durations do not include time while the computer sleeps.
+
+## Changes
+
+The first version that contains musl instead of using glibc:
+
+- It starts on every Linux system, also on those with an older glibc and on Alpine.
+- Some system errors are worded differently, for example `I/O error` instead of `Input/output
+  error`. This affects messages and the column `start_error`. Queries should use `outcome` and
+  `exit_code`.
+- `LD_PRELOAD` and similar variables have no effect on `logrun` itself. The command still inherits
+  them.
+- If a command is killed by signal 32, 33 or 34, `logrun` ends by the same signal. Before, 32 and 33
+  made it crash.
+- Stores of earlier versions can be used as they are, even while an earlier version is running.
 
 ## Develop
 
@@ -196,11 +238,36 @@ These three can be changed with the settings above. The following are fixed:
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test --features fault_injection
+cargo test --release --test portability
 cargo test --release --test performance -- --ignored --test-threads=1 --nocapture
 ```
 
-The last one takes about a minute and up to 3 GB of disk space. The feature `fault_injection`
-lets tests make system and database calls fail. It must not be part of a release build.
+The last one takes about a minute and up to 3 GB of disk space, and needs the computer for itself.
+The feature `fault_injection` lets tests make system and database calls fail. It must not be part of
+a release build.
 
-The design is described in [specs/001-command-capture](specs/001-command-capture/plan.md), and the
-rules for the code in the [constitution](.specify/memory/constitution.md).
+The tests start many programs, to check that these work through `logrun` as they do without it:
+
+| System | Packages |
+|--------|----------|
+| Debian, Ubuntu | `bash git htop less man-db nano netbase perl procps python3 util-linux vim` |
+| Alpine | `bash coreutils coreutils-doc git htop less man-db nano perl procps python3 util-linux vim` |
+
+If one is missing, the tests that need it fail with `not run: the program 'htop' is not installed`.
+They have then checked nothing.
+
+Before a release, the tests also have to pass on Alpine. A container is enough, with `podman`:
+
+```sh
+podman build -t logrun-alpine tests/alpine
+podman run --rm --userns=keep-id --shm-size=4g -v "$PWD:$PWD" -w "$PWD" \
+  -e CARGO_TARGET_DIR="$PWD/target/alpine" logrun-alpine \
+  sh -c 'cargo test --features fault_injection; exit $?'
+```
+
+With `docker`, use `--user "$(id -u):$(id -g)"` instead of `--userns=keep-id`. The reasons for the
+options are in the [Containerfile](tests/alpine/Containerfile).
+
+The design is described in [specs/001-command-capture](specs/001-command-capture/plan.md) and, for
+the independence from glibc, in [specs/003-drop-glibc](specs/003-drop-glibc/plan.md). The rules for
+the code are in the [constitution](.specify/memory/constitution.md).

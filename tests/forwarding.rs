@@ -94,8 +94,8 @@ fn run_scenario(place: &Place, scenario: &Scenario, tool: &str) -> Ending {
 #[test]
 fn recorded_commands_behave_like_direct_ones() {
     assert!(SCENARIOS.len() >= 30);
-    let place = Place::new("scenarios");
-    let direct = Place::new("scenarios-direct");
+    let place = Place::in_memory("scenarios");
+    let direct = Place::in_memory("scenarios-direct");
     for scenario in SCENARIOS {
         let expected = run_scenario(&direct, scenario, "");
         let actual = run_scenario(&place, scenario, LOGRUN);
@@ -130,7 +130,7 @@ fn replace_folder(ending: Ending, place: &Place) -> Ending {
 /// what they know about their terminal, both ways, and compare the screens.
 #[test]
 fn recorded_commands_look_the_same_at_a_terminal() {
-    let place = Place::new("terminal-scenarios");
+    let place = Place::in_memory("terminal-scenarios");
     for script in [
         "echo hello; exit 3",
         "printf 'no newline'",
@@ -264,11 +264,14 @@ fn output_that_cannot_be_written_is_reported() {
     assert_eq!(output.status.signal(), None);
 }
 
-/// Goal: `--` ends the options of the tool. Method: run a command whose name starts with a dash.
+/// Goal: `--` ends the options of the tool. Method: run a command whose name starts with a dash. It
+/// is a script, because a program that stands for many commands does not know this name.
 #[test]
 fn commands_may_start_with_a_dash() {
     let place = Place::new("dash");
-    std::os::unix::fs::symlink("/bin/echo", place.directory.join("-echo")).unwrap();
+    // Created by a program of its own: a file that this process has open for writing cannot be run.
+    let create = r#"printf '#!/bin/sh\necho "$@"\n' > ./-echo && chmod +x ./-echo"#;
+    assert!(place.command("sh").args(["-c", create]).status().unwrap().success());
     let mut command = place.logrun(&["--", "-echo", "x"]);
     let output = run(command.env("PATH", &place.directory));
     assert_eq!(text(&output.stdout), "x\n");

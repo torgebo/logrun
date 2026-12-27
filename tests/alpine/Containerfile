@@ -1,0 +1,34 @@
+# Alpine with everything that the tests need. Alpine has no glibc, and one program stands for most of
+# its basic commands, so the tests find out here if they or the tool depend on either.
+#
+#   podman build -t logrun-alpine tests/alpine
+#   podman run --rm --userns=keep-id --shm-size=4g -v "$PWD:$PWD" -w "$PWD" \
+#     -e CARGO_TARGET_DIR="$PWD/target/alpine" logrun-alpine \
+#     sh -c 'cargo test --features fault_injection; exit $?'
+#
+# Other ways to start it make tests fail for reasons that have nothing to do with the tool:
+#
+# - A normal user (`--userns=keep-id`, or `--user` with docker): some tests rely on missing
+#   permissions, which the administrator does not have.
+# - No `--init`: podman's first process blocks SIGTSTP, so Ctrl-Z would have no effect.
+# - A shell as the first process, not `cargo`: the system protects the first process from signals,
+#   and nobody else would collect processes whose parent has ended. `; exit $?` keeps the shell from
+#   replacing itself with its last command.
+# - 4 GiB for /dev/shm: some tests keep their store there, and the usual 64 MiB are too small.
+FROM docker.io/library/alpine:3.25
+
+# First what building needs, then the programs that the tests start (see README.md).
+RUN apk add --no-cache \
+    file gcc musl-dev rustup \
+    bash coreutils coreutils-doc git htop less man-db nano perl procps python3 util-linux vim
+
+# The version, components and targets are those of rust-toolchain.toml. Without them here, every new
+# container would download them again. Any user may add to the folders.
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo
+RUN rustup-init -y --no-modify-path --profile minimal --default-toolchain 1.101.0 \
+        --component clippy --component rustfmt \
+        --target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl \
+    && chmod -R a+rwX /opt/rustup /opt/cargo
+
+# Without /root/bin, which a normal user must not search.
+ENV PATH=/opt/cargo/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin

@@ -72,6 +72,22 @@ impl fmt::Display for Printable<'_> {
     }
 }
 
+/// The message of a failed assertion on a single line. Rust puts the values on lines of their own.
+struct OneLine<'a>(&'a str);
+
+impl fmt::Display for OneLine<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (index, line) in self.0.lines().enumerate() {
+            assert!(!line.contains('\n'));
+            if index > 0 {
+                formatter.write_char(' ')?;
+            }
+            write!(formatter, "{}", Printable(line.trim().as_bytes()))?;
+        }
+        Ok(())
+    }
+}
+
 /// Writes one line that names the tool as its sender (FR-010).
 pub fn message(content: fmt::Arguments<'_>) {
     let mut line =
@@ -126,7 +142,7 @@ pub fn stop(reason: fmt::Arguments<'_>) -> ! {
 pub fn stop_on_failed_assertions() {
     std::panic::set_hook(Box::new(|information| {
         allocator::GUARD.allow_for_stopping();
-        let reason = information.payload_as_str().unwrap_or("unknown reason");
+        let reason = OneLine(information.payload_as_str().unwrap_or("unknown reason"));
         match information.location() {
             Some(place) => stop(format_args!("{reason} ({}:{})", place.file(), place.line())),
             None => stop(format_args!("{reason}")),
@@ -137,7 +153,8 @@ pub fn stop_on_failed_assertions() {
 
 /// Fails an assertion if a test asks for it.
 pub fn check_injected_assertion() {
-    assert!(fault::check(fault::Call::Assertion).is_ok(), "a test asked for this failure");
+    // With values in its message, which is put together in newly allocated memory.
+    assert_eq!(fault::check(fault::Call::Assertion), Ok(()), "a test asked for this failure");
 }
 
 /// What the tool was doing with a file when a system call failed.
@@ -234,6 +251,17 @@ mod tests {
     #[test]
     fn control_characters_are_not_shown() {
         assert_eq!(Printable(b"a\x1b[31m\nb\xffc").to_string(), "a?[31m?b?c");
+    }
+
+    /// Goal: the message of a failed assertion fits on one line and keeps its values. Method: show
+    /// messages with no, one and several line feeds.
+    #[test]
+    fn failed_assertions_are_shown_on_one_line() {
+        assert_eq!(OneLine("reason").to_string(), "reason");
+        assert_eq!(OneLine("reason\n").to_string(), "reason");
+        let message = "assertion `left == right` failed: reason\n  left: 1\n right: \"a\\nb\"";
+        let expected = "assertion `left == right` failed: reason left: 1 right: \"a\\nb\"";
+        assert_eq!(OneLine(message).to_string(), expected);
     }
 
     /// Goal: every result group has a reason in plain words. Method: format one code of each and

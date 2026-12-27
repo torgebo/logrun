@@ -119,6 +119,8 @@ smaller.
   to 45 ms on an SSD.
 - When several commands in a row print a lot without a pause in between, the end of one of them
   can take a few seconds longer, because the log has to be merged.
+- If the disk is so slow that a run uses up its 5 seconds for storage while it cleans up, the store
+  can be larger than its limit until a later run has the time to finish that.
 - Copying `logrun.db` while its `-wal` file exists loses the newest records. Copy both, or use the
   `.backup` command of `sqlite3`.
 - Durations do not include time while the computer sleeps.

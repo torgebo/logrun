@@ -156,6 +156,68 @@ pub(super) const fn is_from_kernel(code: c_int) -> bool {
     code > libc::SI_USER
 }
 
+/// Size of the kernel's signal set, which has one bit for each of the 64 signals.
+const SIGNAL_SET_SIZE_BYTES: usize = size_of::<u64>();
+const _: () = assert!(size_of::<usize>() == SIGNAL_SET_SIZE_BYTES, "the set fits into one word");
+const _: () = assert!(size_of::<libc::sigset_t>() >= SIGNAL_SET_SIZE_BYTES);
+
+/// Changes which signals this thread blocks, and returns those that it blocked before. Bit `n - 1`
+/// stands for signal `n`.
+///
+/// This calls the kernel directly, because C libraries refuse to work with the signals that they
+/// reserve for themselves, and hide them: 32 and 33 in glibc, 32 to 34 in musl.
+pub(super) fn change_signal_mask(operation: c_int, mask: u64) -> u64 {
+    let operations = [libc::SIG_SETMASK, libc::SIG_BLOCK, libc::SIG_UNBLOCK];
+    assert!(operations.contains(&operation));
+    let mut previous = 0_u64;
+    // SAFETY: both sets are valid and have the size that is passed.
+    let result = unsafe {
+        libc::syscall(
+            libc::SYS_rt_sigprocmask,
+            operation,
+            &raw const mask,
+            &raw mut previous,
+            SIGNAL_SET_SIZE_BYTES,
+        )
+    };
+    assert_eq!(result, 0, "the operation and the sets are valid");
+    previous
+}
+
+/// Gives a signal its default action. This calls the kernel directly for the same reason.
+pub(super) fn reset_signal_action(signal: c_int) -> Result<(), SystemError> {
+    assert!(signal > 0);
+    assert!(signal <= 64);
+    // The kernel's structure on both supported architectures: handler, flags, restorer and mask.
+    // Zeros stand for the default action.
+    let action = [0_u64; 4];
+    // SAFETY: the structure is valid for reading, and the previous action is not asked for.
+    let result = call(Call::Control, || unsafe {
+        libc::syscall(
+            libc::SYS_rt_sigaction,
+            signal,
+            action.as_ptr(),
+            std::ptr::null_mut::<u64>(),
+            SIGNAL_SET_SIZE_BYTES,
+        ) as isize
+    })?;
+    assert_eq!(result, 0);
+    Ok(())
+}
+
+/// A signal mask in the form that the C library expects. It can hold the reserved signals too, but
+/// the C library's own functions would not add them.
+pub(super) fn signal_set(mask: u64) -> libc::sigset_t {
+    // SAFETY: a set may be all zeros.
+    let mut set: libc::sigset_t = unsafe { std::mem::zeroed() };
+    // SAFETY: the set is at least as large as the mask, and starts with the same bits.
+    unsafe { (&raw mut set).cast::<u64>().write_unaligned(mask) };
+    // SAFETY: as above.
+    let written = unsafe { (&raw const set).cast::<u64>().read_unaligned() };
+    assert_eq!(written, mask);
+    set
+}
+
 /// Prevents a crash dump of this process, even where a program collects the dumps.
 pub(super) fn disable_crash_dump() -> Result<(), SystemError> {
     let limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
@@ -181,16 +243,61 @@ mod tests {
     use super::*;
 
     /// Goal: signal names match the numbers of this system. Method: compare the ends of the table
-    /// and the signals that differ between systems.
+    /// and the signals that differ between systems. The real-time signals are given as the kernel's
+    /// numbers, because C libraries disagree about the first one: 34 in glibc, 35 in musl.
     #[test]
     fn signal_names_match_the_numbers() {
         assert_eq!(signal_name(1), "SIGHUP");
         assert_eq!(signal_name(libc::SIGUSR1), "SIGUSR1");
         assert_eq!(signal_name(libc::SIGCHLD), "SIGCHLD");
         assert_eq!(signal_name(libc::SIGSYS), "SIGSYS");
-        assert_eq!(signal_name(libc::SIGRTMIN()), "SIGRTMIN");
-        assert_eq!(signal_name(libc::SIGRTMAX()), "SIGRTMAX");
+        assert_eq!(signal_name(34), "SIGRTMIN");
+        assert_eq!(signal_name(64), "SIGRTMAX");
         assert!(std::panic::catch_unwind(|| signal_name(0)).is_err());
         assert!(std::panic::catch_unwind(|| signal_name(65)).is_err());
+    }
+
+    /// Goal: signals that a C library reserves can be blocked and unblocked like others. Method:
+    /// block signal 34 on this thread, and see each previous mask.
+    #[test]
+    fn reserved_signals_can_be_blocked() {
+        const RESERVED: u64 = 1 << 33;
+        let original = change_signal_mask(libc::SIG_BLOCK, RESERVED);
+        assert_eq!(change_signal_mask(libc::SIG_UNBLOCK, RESERVED), original | RESERVED);
+        assert_eq!(change_signal_mask(libc::SIG_SETMASK, original), original & !RESERVED);
+    }
+
+    /// Goal: a reserved signal gets its default action back. Method: let this process ignore signal
+    /// 34, reset it, and ask the kernel both times.
+    #[test]
+    fn reserved_signals_can_be_reset() {
+        let is_ignored = || {
+            let status = std::fs::read_to_string("/proc/self/status").unwrap();
+            let line = status.lines().find_map(|line| line.strip_prefix("SigIgn:")).unwrap();
+            u64::from_str_radix(line.trim(), 16).unwrap() & 1 << 33 != 0
+        };
+        let ignore = [libc::SIG_IGN as u64, 0, 0, 0];
+        let previous = std::ptr::null_mut::<u64>();
+        let size = SIGNAL_SET_SIZE_BYTES;
+        // SAFETY: the structure is valid for reading, and the previous action is not asked for.
+        let result =
+            unsafe { libc::syscall(libc::SYS_rt_sigaction, 34, ignore.as_ptr(), previous, size) };
+        assert_eq!(result, 0);
+        assert!(is_ignored());
+        reset_signal_action(34).unwrap();
+        assert!(!is_ignored());
+    }
+
+    /// Goal: the C library reads a converted mask as intended. Method: ask it about each signal
+    /// that no C library reserves.
+    #[test]
+    fn signal_sets_have_the_bits_of_the_mask() {
+        let mask = 1 << (libc::SIGHUP - 1) | 1 << (libc::SIGTERM - 1) | 1 << (64 - 1);
+        let set = signal_set(mask);
+        for signal in (1..=64).filter(|signal| !(32..=34).contains(signal)) {
+            // SAFETY: the set is valid, and the signal exists.
+            let is_member = unsafe { libc::sigismember(&raw const set, signal) } == 1;
+            assert_eq!(is_member, mask & 1 << (signal - 1) != 0, "signal {signal}");
+        }
     }
 }

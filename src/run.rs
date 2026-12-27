@@ -434,9 +434,9 @@ impl Run {
         assert!(self.child.is_none());
         assert!(self.outcome.is_none());
         let started = match program {
-            Ok(program) => {
-                program.start(ends, self.signals.original_mask()).map_err(StartError::NotExecutable)
-            }
+            Ok(program) => program
+                .start(ends, &self.signals.original_mask())
+                .map_err(StartError::NotExecutable),
             Err(error) => Err(*error),
         };
         match started {

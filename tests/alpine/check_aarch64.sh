@@ -1,0 +1,54 @@
+#!/bin/sh
+# Builds the program for aarch64 on an x86_64 computer and starts it in an emulator. Runs in the
+# container of this folder, as its administrator, because it installs packages:
+#
+#   podman run --rm -v "$PWD:/src:ro" -w /src -e CARGO_TARGET_DIR=/tmp/target logrun-alpine \
+#     sh tests/alpine/check_aarch64.sh
+#
+# This shows that the program builds, starts, forwards and records. It does not replace the tests on
+# a real computer, which have to pass before a release for aarch64: the emulator gives some signals
+# other numbers, and says nothing about speed.
+set -eu
+
+target=aarch64-unknown-linux-musl
+system=/tmp/aarch64
+mirror=https://dl-cdn.alpinelinux.org/alpine/v3.25/main
+
+fail() {
+    echo "FAILED: $1" >&2
+    exit 1
+}
+
+apk add --quiet clang llvm qemu-aarch64 sqlite
+# SQLite needs the headers of the C library and of the kernel. Nothing of this gets into the program,
+# because Rust brings its own musl.
+apk add --quiet --root "$system" --initdb --arch aarch64 --no-scripts \
+    --keys-dir /usr/share/apk/keys/aarch64 --repository "$mirror" musl-dev linux-headers
+
+export CC_aarch64_unknown_linux_musl=clang
+export AR_aarch64_unknown_linux_musl=llvm-ar
+export CFLAGS_aarch64_unknown_linux_musl="--sysroot=$system"
+export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
+export CARGO_BUILD_TARGET="$target"
+cargo build --locked
+
+program="$CARGO_TARGET_DIR/$target/debug/logrun"
+description="$(file -b "$program")"
+echo "$description"
+case "$description" in
+    "ELF 64-bit LSB "*"ARM aarch64"*"static"*"linked"*) ;;
+    *) fail "this is not a program for aarch64 that needs no libraries" ;;
+esac
+
+export LOGRUN_STORE_PATH=/tmp/store/logrun.db
+status=0
+qemu-aarch64 "$program" sh -c 'echo out; echo err >&2; exit 7' >/tmp/out 2>/tmp/err || status=$?
+cat /tmp/out /tmp/err
+echo "status $status"
+test "$(cat /tmp/out)" = out || fail "stdout differs"
+test "$(cat /tmp/err)" = err || fail "stderr differs, or there is a warning"
+test "$status" -eq 7 || fail "the exit code differs"
+
+record="$(sqlite3 "$LOGRUN_STORE_PATH" 'SELECT recording, outcome, exit_code FROM runs')"
+echo "$record"
+test "$record" = "complete|exited|7" || fail "the record differs"

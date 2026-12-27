@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{Field, Place, exists, run, text, wait, wait_until};
+use common::{Field, Place, exists, require, run, text, wait, wait_until};
 use logrun::limits;
 use logrun::outcome::Outcome;
 use logrun::platform::database::Monitor;
@@ -17,6 +17,15 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 const MIB: i64 = 1 << 20;
+
+/// Goal: a test that needs a missing program fails and names it, instead of passing unchecked.
+/// Method: ask for a program that does not exist.
+#[test]
+#[should_panic(expected = "not run: the program 'logrun-missing' is not installed")]
+fn missing_programs_are_named() {
+    require("sh");
+    require("logrun-missing");
+}
 
 /// Goal: settings are accepted exactly within their ranges. Method: run the tool with values at and
 /// next to both ends of each range.
@@ -121,8 +130,9 @@ fn both_parts_can_be_turned_off() {
 /// Method: record single bytes without a first part, and look at the store in between.
 #[test]
 fn the_last_part_is_saved_in_steps() {
-    let place = Place::new("trickle");
+    let place = Place::in_memory("trickle");
     let script = "for i in $(seq 100 399); do printf $i; done; sleep 1.2; printf end";
+    require("bash");
     let mut command = place.logrun(&["bash", "-c", script]);
     let mut child =
         command.env("LOGRUN_HEAD_SIZE_MIB_MAX", "0").stdout(Stdio::null()).spawn().unwrap();
@@ -355,10 +365,7 @@ fn searching_stops_after_10000_runs_in_progress() {
         fcntl.lockf(file, fcntl.LOCK_EX, int(sys.argv[3]), int(sys.argv[2])); \
         print('locked', flush=True); sys.stdin.read()";
     let place = Place::new("many-skipped");
-    if place.command("python3").arg("--version").output().is_err() {
-        eprintln!("NOT TESTED: python3 is not installed");
-        return;
-    }
+    require("python3");
     let record = || {
         let mut command = place.logrun(&["true"]);
         command.env("LOGRUN_HEAD_SIZE_MIB_MAX", "0").env("LOGRUN_TAIL_SIZE_MIB_MAX", "0");
@@ -401,7 +408,7 @@ fn the_size_limit_can_be_turned_off() {
 /// after a run whose log is just above the limit.
 #[test]
 fn the_log_is_merged_when_idle() {
-    let place = Place::new("log-size");
+    let place = Place::in_memory("log-size");
     create_input(&place, 20 * MIB);
     let log = place.store_path().with_extension("db-wal");
     let log_size = || std::fs::metadata(&log).unwrap().len();
@@ -417,8 +424,9 @@ fn the_log_is_merged_when_idle() {
 /// for them. Method: leave a process behind that writes after 500 ms.
 #[test]
 fn waiting_for_background_output_has_a_limit() {
-    let place = Place::new("output-wait");
+    let place = Place::in_memory("output-wait");
     let script = "(echo $BASHPID; sleep 0.5; echo late) & echo early";
+    require("bash");
     let logrun = || place.logrun(&["bash", "-c", script]);
     let output = run(&mut logrun());
     assert!(text(&output.stdout).ends_with("late\n"));

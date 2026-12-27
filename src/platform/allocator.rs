@@ -47,6 +47,11 @@ impl Guard {
         assert!(GUARD.state.as_ptr() == self.state.as_ptr(), "there is one allocator");
         if !self.permits() {
             self.allow_for_stopping();
+            // An assertion has failed on this thread, and its message is being put together, which
+            // comes before the hook in `report`. Stopping here would hide the actual reason.
+            if std::thread::panicking() {
+                return;
+            }
             // An allocator must not panic, so the diagnostic is written directly.
             report::stop(format_args!("memory was allocated after startup"));
         }

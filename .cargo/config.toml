@@ -1,0 +1,7 @@
+# The released program contains musl instead of using the C library of the system, so that one file
+# runs on every Linux system. Plain `cargo` commands build and test exactly this variant.
+#
+# Cargo has no setting for "the musl target of this computer". On an ARM computer, set
+# CARGO_BUILD_TARGET=aarch64-unknown-linux-musl, which takes precedence over this file.
+[build]
+target = "x86_64-unknown-linux-musl"

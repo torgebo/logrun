@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{LOGRUN, Place, User, run, text, wait};
+use common::{LOGRUN, Place, User, require, run, text, wait};
 use logrun::platform::database::Access;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -12,18 +12,24 @@ use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 const NOT_RECORDED: &str = "logrun: warning: run not recorded: ";
+const NOT_CAPTURED: &str = "logrun: warning: run not recorded: output cannot be captured: ";
 
 /// Writes to both streams and returns 4.
 const COMMAND: [&str; 3] = ["sh", "-c", "echo out; echo err >&2; exit 4"];
 
 /// Checks that a run of `COMMAND` was the same as without the tool, apart from warnings of the
-/// tool at the end of stderr. Returns the warnings.
+/// tool at the end of stderr. Only the warning that output cannot be captured comes first, because
+/// the tool knows that before it starts the command. Returns the warnings.
 fn warnings(output: &Output) -> Vec<String> {
     assert_eq!(text(&output.stdout), "out\n", "{output:?}");
     assert_eq!(output.status.code(), Some(4), "{output:?}");
     let stderr = text(&output.stderr);
-    let rest = stderr.strip_prefix("err\n").unwrap_or_else(|| panic!("{output:?}"));
-    let warnings: Vec<String> = rest.lines().map(str::to_owned).collect();
+    let command_start =
+        if stderr.starts_with(NOT_CAPTURED) { stderr.find('\n').unwrap() + 1 } else { 0 };
+    let (early, rest) = stderr.split_at(command_start);
+    let late = rest.strip_prefix("err\n").unwrap_or_else(|| panic!("{output:?}"));
+    assert!(!late.contains(NOT_CAPTURED), "{output:?}");
+    let warnings: Vec<String> = early.lines().chain(late.lines()).map(str::to_owned).collect();
     assert!(warnings.iter().all(|line| line.starts_with("logrun: warning: ")), "{output:?}");
     warnings
 }
@@ -155,7 +161,7 @@ fn stores_are_private() {
 /// measure runs with a short limit and with the default of 5 seconds.
 #[test]
 fn a_locked_store_costs_a_limited_time() {
-    let place = Place::new("locked");
+    let place = Place::in_memory("locked");
     run(&mut place.logrun(&["true"]));
     let database = place.database(Access::ReadAndWrite);
     database.begin().unwrap();
@@ -187,6 +193,7 @@ fn a_locked_store_costs_a_limited_time() {
 fn a_short_lock_goes_unnoticed() {
     let place = Place::new("short-lock");
     let script = "echo 1; read line; seq 1 100000; echo done >&2; read line; exit 4";
+    require("bash");
     let mut child = start(&mut place.logrun(&["bash", "-c", script]));
     let mut stdout = BufReader::new(child.stdout.take().unwrap());
     let mut line = String::new();
@@ -216,8 +223,9 @@ fn start(command: &mut Command) -> Child {
 /// much more than the queue holds, and unlock it once the output is through.
 #[test]
 fn a_full_queue_is_given_up_after_the_limit() {
-    let place = Place::new("full-queue");
+    let place = Place::in_memory("full-queue");
     let script = "echo 1; read line; seq 1 3000000; sleep 4; exit 4";
+    require("bash");
     let mut command = place.logrun(&["bash", "-c", script]);
     let mut child = start(command.env("LOGRUN_STORAGE_WAIT_MS_MAX", "500"));
     let mut stdout = BufReader::new(child.stdout.take().unwrap());
@@ -254,6 +262,7 @@ fn a_full_queue_is_given_up_after_the_limit() {
 #[test]
 fn a_deleted_store_is_reported() {
     let place = Place::new("deleted");
+    require("bash");
     let mut child = start(&mut place.logrun(&["bash", "-c", "echo 1; read line; exit 4"]));
     let mut stdout = BufReader::new(child.stdout.take().unwrap());
     stdout.read_line(&mut String::new()).unwrap();
@@ -287,7 +296,7 @@ fn a_hundred_runs_at_once_are_recorded() {
 /// press Ctrl-Z in a shell, and continue the run afterwards.
 #[test]
 fn suspending_does_not_wait_for_a_locked_store() {
-    let place = Place::new("suspend-locked");
+    let place = Place::in_memory("suspend-locked");
     // The quotes keep the typed command itself from looking like its output.
     let command = "sh -c 'echo rea\"\"dy; sleep 3; echo mo\"\"re; exit 4'";
     let mut user = User::start_in_shell(&place, command);
@@ -385,7 +394,12 @@ fn kill_after(command: &mut Command, duration: Duration, place: &Place) {
 mod injected {
     use super::*;
     use common::wait_until;
+    use std::ffi::OsStr;
     use std::os::unix::process::ExitStatusExt;
+    use std::path::PathBuf;
+
+    /// More calls of one kind than a short run makes.
+    const CALLS_MAX: u32 = 60;
 
     fn with_fault(place: &Place, fault: &str) -> Output {
         run(place.logrun(&COMMAND).env("LOGRUN_FAULT", fault))
@@ -393,7 +407,8 @@ mod injected {
 
     /// Goal: SC-006 for every single call: whichever one fails, the command is not affected, and
     /// there is a complete record or exactly one warning. Method: let the first, second, third...
-    /// call of each kind fail, until all calls of a normal run have failed once.
+    /// call of each kind fail, until all calls of a normal run have failed once. `PATH` has two
+    /// folders with `sh` on every system, so that the command is found even if one lookup fails.
     #[test]
     fn every_failure_is_harmless_and_reported() {
         let cases = [
@@ -416,17 +431,26 @@ mod injected {
             for (kind, code) in cases {
                 scope.spawn(move || {
                     let place = Place::new(&format!("every-{kind}-{code}"));
+                    let folders = [folder_with_shell(&place, "a"), folder_with_shell(&place, "b")];
+                    let folders = std::env::join_paths(folders).unwrap();
                     // Existing stores and new ones take different paths.
                     for is_new in [true, false] {
-                        sweep(&place, kind, code, is_new);
+                        sweep(&place, &folders, kind, code, is_new);
                     }
                 });
             }
         });
     }
 
-    fn sweep(place: &Place, kind: &str, code: i32, is_new: bool) {
-        const CALLS_MAX: u32 = 60;
+    /// Creates a folder that contains only the shell.
+    fn folder_with_shell(place: &Place, name: &str) -> PathBuf {
+        let folder = place.directory.join(name);
+        std::fs::create_dir(&folder).unwrap();
+        std::os::unix::fs::symlink("/bin/sh", folder.join("sh")).unwrap();
+        folder
+    }
+
+    fn sweep(place: &Place, folders: &OsStr, kind: &str, code: i32, is_new: bool) {
         let mut quiet = 0;
         for number in 1..CALLS_MAX {
             if is_new {
@@ -438,7 +462,8 @@ mod injected {
                 false => 0,
             };
             let before = if is_new { 0 } else { count() };
-            let output = with_fault(place, &fault);
+            let mut command = place.logrun(&COMMAND);
+            let output = run(command.env("LOGRUN_FAULT", &fault).env("PATH", folders));
             let warnings = warnings(&output);
             assert!(warnings.len() <= 1, "{fault}: {warnings:?}");
             if warnings.is_empty() {
@@ -451,6 +476,32 @@ mod injected {
             }
         }
         panic!("{kind} has more than {CALLS_MAX} calls");
+    }
+
+    /// Goal: a program whose only folder cannot be searched is not found, as in a direct run, and
+    /// that is recorded. Method: let the first, second, third... call that asks the system for
+    /// something fail, with a single folder in `PATH`, until it is the search for the program.
+    #[test]
+    fn a_failed_search_means_not_found() {
+        let place = Place::new("failed-search");
+        let folder = folder_with_shell(&place, "only");
+        for number in 1..CALLS_MAX {
+            let fault = format!("control:{number}:{}", libc::EIO);
+            let mut command = place.logrun(&COMMAND);
+            let output = run(command.env("LOGRUN_FAULT", &fault).env("PATH", &folder));
+            if output.status.code() != Some(127) {
+                assert!(warnings(&output).len() <= 1, "{fault}");
+                continue;
+            }
+            assert_eq!(text(&output.stderr), "logrun: sh: command not found\n");
+            assert_eq!(text(&output.stdout), "");
+            let record = place.records().pop().unwrap();
+            assert_eq!(record.outcome.text(), "not_started");
+            assert_eq!(record.recording, "complete");
+            assert_eq!(record.command.text(), "sh");
+            return;
+        }
+        panic!("none of the calls was the search");
     }
 
     /// Goal: a database error that lasts is reported once, and in plain words. Method: let all calls
@@ -509,12 +560,24 @@ mod injected {
     }
 
     /// Goal: a sync that fails during the run ends the recording, but not the command. Method: let
-    /// the command print more than 4 MiB and then pause, so that the log is merged meanwhile.
+    /// the command print more than 4 MiB and then wait until the record shows that the log could
+    /// not be merged.
     #[test]
     fn a_failed_sync_during_the_run_does_not_stop_it() {
-        let place = Place::new("failed-sync-early");
-        let mut command = place.logrun(&["sh", "-c", "seq 1 1000000; sleep 0.5; echo end; exit 3"]);
-        let output = run(command.env("LOGRUN_FAULT", "checkpoint:1:1034"));
+        let place = Place::in_memory("failed-sync-early");
+        let script = "seq 1 1000000; until [ -e noticed ]; do sleep 0.01; done; echo end; exit 3";
+        let mut command = place.logrun(&["sh", "-c", script]);
+        command.env("LOGRUN_FAULT", "checkpoint:1:1034");
+        let output = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let count = "SELECT count(*) FROM runs WHERE recording = 'incomplete'";
+                wait_until("the failure", || {
+                    place.store_path().exists() && place.number(count) == 1
+                });
+                std::fs::write(place.directory.join("noticed"), "").unwrap();
+            });
+            run(&mut command)
+        });
         let warning = "logrun: warning: record 1 is incomplete: the disk failed to save data\n";
         assert_eq!(text(&output.stderr), warning);
         assert!(output.stdout.ends_with(b"1000000\nend\n"));
@@ -535,8 +598,7 @@ mod injected {
             assert_eq!(output.status.code(), Some(4));
             let stderr = text(&output.stderr);
             let (warning, rest) = stderr.split_once('\n').unwrap();
-            let expected = format!("{NOT_RECORDED}output cannot be captured: ");
-            assert!(warning.starts_with(&expected), "{stderr}");
+            assert!(warning.starts_with(NOT_CAPTURED), "{stderr}");
             assert_eq!(rest, "err\n");
         }
         let mut command = place.logrun(&["sh", "-c", "kill -TERM $$"]);
@@ -572,14 +634,15 @@ mod injected {
         assert_eq!(place.records().len(), 3);
     }
 
-    /// Goal: a broken assumption stops the tool at once with a diagnostic, and the store stays
-    /// usable. Method: let an assertion fail in the main loop, then use the store again.
+    /// Goal: a broken assumption stops the tool at once with a diagnostic that names the reason and
+    /// its place in the code, and the store stays usable. Method: let an assertion with values in
+    /// its message fail in the main loop, then use the store again.
     #[test]
     fn a_failed_assertion_stops_the_tool() {
         let place = Place::new("assertion");
-        for (fault, reason) in [
-            ("assertion:2:1", "a test asked for this failure"),
-            ("allocation:2:1", "memory was allocated after startup"),
+        for (fault, reason, code_place) in [
+            ("assertion:2:1", "a test asked for this failure", "(src/report.rs:"),
+            ("allocation:2:1", "memory was allocated after startup", ""),
         ] {
             let mut command = place.logrun(&["sleep", "0.1"]);
             let output = run(command.env("LOGRUN_FAULT", fault));
@@ -587,7 +650,8 @@ mod injected {
             let stderr = text(&output.stderr);
             assert!(stderr.starts_with("logrun: internal error: "), "{stderr}");
             assert!(stderr.contains(reason), "{stderr}");
-            assert_eq!(stderr.lines().count(), 1);
+            assert!(stderr.contains(code_place), "{stderr}");
+            assert_eq!(stderr.lines().count(), 1, "{stderr}");
         }
         assert_eq!(warnings(&run(&mut place.logrun(&COMMAND))), [""; 0]);
         assert_eq!(place.records().last().unwrap().recording, "complete");
@@ -597,7 +661,7 @@ mod injected {
     /// attempts fail in a run that goes on for two seconds.
     #[test]
     fn marking_a_record_is_tried_again() {
-        let place = Place::new("marking");
+        let place = Place::in_memory("marking");
         let script = "echo out; echo err >&2; sleep 4; exit 4";
         let mut command = place.logrun(&["sh", "-c", script]);
         let mut child = start(command.env("LOGRUN_FAULT", "commit:2:13,commit:3:13"));

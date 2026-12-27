@@ -27,6 +27,9 @@ use std::fmt;
 /// The kernel reserves the numbers below this one for errors.
 const ERROR_NUMBERS_END: i32 = 4096;
 
+/// Space for the description of an error. The longest one of glibc has 49 characters.
+const DESCRIPTION_SIZE_BYTES_MAX: usize = 128;
+
 /// Error number of a failed system call.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SystemError(i32);
@@ -66,17 +69,30 @@ impl SystemError {
 impl fmt::Display for SystemError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         assert!(self.0 > 0);
-        let mut buffer = [0_u8; 128];
-        // SAFETY: the buffer is writable for the given length, and the call ends it with a zero.
-        let result =
-            unsafe { libc::strerror_r(self.0, buffer.as_mut_ptr().cast::<c_char>(), buffer.len()) };
-        assert!(result >= 0, "this call returns an error number");
-        let text = CStr::from_bytes_until_nul(&buffer).unwrap_or_default().to_str();
-        match (result, text) {
-            (0, Ok(text)) => formatter.write_str(text),
+        let mut text_buffer = [0; DESCRIPTION_SIZE_BYTES_MAX];
+        let mut unknown_buffer = [0; DESCRIPTION_SIZE_BYTES_MAX];
+        let text = describe(self.0, &mut text_buffer);
+        // musl reports success for unknown numbers and gives all of them the same text, which
+        // would hide the number.
+        let unknown = describe(ERROR_NUMBERS_END - 1, &mut unknown_buffer);
+        match text {
+            Some(text) if Some(text) != unknown => formatter.write_str(text),
             _ => write!(formatter, "system error {}", self.0),
         }
     }
+}
+
+/// The C library's text for an error number, if it has one that fits.
+fn describe(code: i32, buffer: &mut [u8; DESCRIPTION_SIZE_BYTES_MAX]) -> Option<&str> {
+    assert!(code > 0);
+    // SAFETY: the buffer is writable for the given length, and the call ends it with a zero.
+    let result =
+        unsafe { libc::strerror_r(code, buffer.as_mut_ptr().cast::<c_char>(), buffer.len()) };
+    assert!(result >= 0, "this call returns an error number");
+    if result != 0 {
+        return None;
+    }
+    CStr::from_bytes_until_nul(buffer).ok()?.to_str().ok()
 }
 
 /// Performs a system call that returns -1 on failure. An interrupted call is repeated within a
@@ -282,11 +298,14 @@ pub mod fault {
 mod tests {
     use super::*;
 
-    /// Goal: errors are described in plain words. Method: format a known and an unknown number.
+    /// Goal: errors are described in plain words, and unknown ones keep their number. Method:
+    /// format a known and two unknown numbers.
     #[test]
     fn system_errors_have_a_description() {
         assert_eq!(SystemError::new(libc::ENOENT).to_string(), "No such file or directory");
-        assert!(SystemError::new(4095).to_string().contains("4095"));
+        for unknown in [4000, 4095] {
+            assert_eq!(SystemError::new(unknown).to_string(), format!("system error {unknown}"));
+        }
         assert!(SystemError::new(libc::EAGAIN).is_would_block());
         assert!(!SystemError::new(libc::EIO).is_would_block());
     }

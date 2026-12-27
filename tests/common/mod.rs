@@ -13,14 +13,30 @@ use std::ffi::{CString, OsStr};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
-use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::sync::{LazyLock, Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
 
 /// The program under test, built with the same features as the tests.
 pub const LOGRUN: &str = env!("CARGO_BIN_EXE_logrun");
 
 /// No test may take longer than this, whatever goes wrong.
 pub const TIME_MAX: Duration = Duration::from_secs(12);
+
+/// Distinguishes the folders of this process from those that failed tests have left behind. The ID
+/// of the process is not enough: in a container, it is often the same as in an earlier one.
+static PROCESS: LazyLock<String> = LazyLock::new(|| {
+    let started = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap();
+    format!("{}-{}", std::process::id(), started.as_millis())
+});
+
+/// Fails the test if a program that it needs is missing. A test that has checked nothing must not
+/// pass, and the reason must be easy to see.
+pub fn require(program: &str) {
+    assert!(!program.contains('/'), "programs are looked up by name");
+    let folders = std::env::var_os("PATH").unwrap();
+    let is_installed = std::env::split_paths(&folders).any(|folder| folder.join(program).is_file());
+    assert!(is_installed, "not run: the program '{program}' is not installed");
+}
 
 /// A folder of its own for each test, with a store in it.
 pub struct Place {
@@ -32,7 +48,8 @@ impl Place {
         Self::within(Path::new(env!("CARGO_TARGET_TMPDIR")), name)
     }
 
-    /// A folder in memory, if the system has one, for tests that a busy disk would distort.
+    /// A folder in memory, if the system has one. For tests with a fixed time in which something
+    /// has to happen: a busy disk can hold up creating a store for more than a second.
     pub fn in_memory(name: &str) -> Self {
         let memory = Path::new("/dev/shm");
         if memory.is_dir() {
@@ -43,7 +60,7 @@ impl Place {
     }
 
     fn within(parent: &Path, name: &str) -> Self {
-        let directory = parent.join(format!("{name}-{}", std::process::id()));
+        let directory = parent.join(format!("{name}-{}", *PROCESS));
         std::fs::create_dir(&directory).unwrap();
         Self { directory }
     }
@@ -54,6 +71,10 @@ impl Place {
 
     /// A command that cannot reach the user's own store, even if a test forgets a setting.
     pub fn command(&self, program: impl AsRef<OsStr>) -> Command {
+        let program = program.as_ref();
+        if !program.as_bytes().contains(&b'/') {
+            require(program.to_str().unwrap());
+        }
         let mut command = Command::new(program);
         for (name, _) in std::env::vars_os() {
             if name.as_bytes().starts_with(b"LOGRUN_") {
@@ -407,6 +428,7 @@ impl User {
 
     /// Starts the tool in a shell with job control. The prompt shows the last status, as in `<0>`.
     pub fn start_in_shell(place: &Place, command: &str) -> Self {
+        require("bash");
         let arguments = ["bash", "--norc", "--noprofile", "-i"];
         let mut user = Self::start(place, &arguments, ALL_SHOWN);
         user.press(b"PS1='<$?>'\n");

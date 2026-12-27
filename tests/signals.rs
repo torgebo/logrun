@@ -3,9 +3,10 @@
 
 mod common;
 
-use common::{ALL_SHOWN, LOGRUN, Place, User, exists, run, text, wait, wait_until};
+use common::{ALL_SHOWN, LOGRUN, Place, User, exists, require, run, text, wait, wait_until};
 use logrun::platform::command::send_signal;
 use logrun::platform::database::Access;
+use logrun::platform::system::signal_name;
 use std::io::Read;
 use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, Command, Stdio};
@@ -64,6 +65,7 @@ fn signals_from_other_processes_are_passed_on() {
 fn commands_can_handle_signals() {
     let place = Place::new("handled");
     let script = "trap 'echo cleaning; exit 7' TERM; echo $$; while :; do sleep 0.01; done";
+    require("bash");
     let (mut tool, _) = start(&mut place.logrun(&["bash", "-c", script]));
     send_signal(tool.id().cast_signed(), libc::SIGTERM).unwrap();
     assert_eq!(wait(&mut tool).code(), Some(7));
@@ -76,7 +78,7 @@ fn commands_can_handle_signals() {
 /// SIGHUP, send it to both processes and see both go on.
 #[test]
 fn ignored_signals_stay_ignored() {
-    let place = Place::new("ignored");
+    let place = Place::in_memory("ignored");
     let script = format!("trap '' HUP; exec {LOGRUN} sh -c 'echo $$; sleep 1; exit 5'");
     let (mut tool, command) = start(place.command("sh").args(["-c", &script]));
     send_signal(tool.id().cast_signed(), libc::SIGHUP).unwrap();
@@ -128,6 +130,7 @@ fn an_interrupt_key_ends_the_whole_loop() {
     let command = "trap 'echo caught; trap - INT; kill -INT $$' INT; echo ready; \
         while :; do sleep 0.01; done";
     let script = format!("for i in 1 2 3; do {LOGRUN} bash -c \"$0\"; done; echo not reached");
+    require("bash");
     let arguments = ["bash", "-c", &script, command];
     let mut user = User::start(&place, &arguments, ALL_SHOWN);
     user.wait_for("ready");
@@ -147,6 +150,7 @@ fn an_interrupt_key_ends_the_whole_loop() {
 fn a_closed_pipeline_ends_the_command() {
     let place = Place::new("pipeline");
     let script = "echo $$; while :; do echo line; sleep 0.02; done";
+    require("bash");
     let (mut tool, command) = start(&mut place.logrun(&["bash", "-c", script]));
     let start = Instant::now();
     drop(tool.stdout.take());
@@ -164,6 +168,7 @@ fn the_other_stream_goes_on() {
     let place = Place::new("other-stream");
     let script = "trap '' PIPE; echo $$; for i in {1..1000}; do echo x || break; sleep 0.01; done \
         2>/dev/null; echo $((i < 1000)) >&2";
+    require("bash");
     let (mut tool, _) = start(&mut place.logrun(&["bash", "-c", script]));
     drop(tool.stdout.take());
     let output = tool.wait_with_output().unwrap();
@@ -175,7 +180,7 @@ fn the_other_stream_goes_on() {
 /// `fg` continues both. Method: do that in a shell, with a command that counts.
 #[test]
 fn a_run_can_be_suspended_and_resumed() {
-    let place = Place::new("suspend");
+    let place = Place::in_memory("suspend");
     let command =
         "bash -c 'echo pid=$$.; for i in {1..300}; do echo n$i; sleep 0.01; done; exit 4'";
     let mut user = User::start_in_shell(&place, command);
@@ -213,6 +218,7 @@ fn a_run_can_be_suspended_and_resumed() {
 #[test]
 fn full_screen_programs_can_be_suspended() {
     let place = Place::new("suspend-less");
+    require("less");
     let mut user = User::start_in_shell(&place, "less /etc/services");
     user.wait_for("tcp");
     user.wait_for_calm();
@@ -239,7 +245,7 @@ fn full_screen_programs_can_be_suspended() {
 /// modes of its terminal, while a foreground program is waiting, and look at the real terminal.
 #[test]
 fn background_runs_leave_the_terminal_alone() {
-    let place = Place::new("background");
+    let place = Place::in_memory("background");
     let command =
         "sh -c 'stty -echo -icanon <&2; echo chan''ged; sleep 0.3' & sleep 0.2; echo mid''dle;
         sleep 0.4; echo la''st";
@@ -261,6 +267,7 @@ fn a_signal_ends_the_wait_for_background_processes() {
     let place = Place::new("wait-signal");
     for (signal, name) in &SIGNALS[..4] {
         let script = "echo $$; sleep 60 & echo $! >&2; echo last; exit 6";
+        require("bash");
         let mut command = place.logrun(&["bash", "-c", script]);
         let (mut tool, process) = start(&mut command);
         wait_until("the end of the command", || !exists(process));
@@ -325,11 +332,12 @@ fn killing_a_stopping_command_ends_the_run() {
 
 /// Goal: a crash of the command leaves only the command's crash dump. Method: let a command crash,
 /// and look at the status of the tool. The command is a copy of the shell, because some systems
-/// keep a report about every crash of an installed program.
+/// keep a report about every crash of an installed program. The copy has the usual name, because a
+/// program that stands for many commands chooses among them by its name.
 #[test]
 fn a_crash_is_passed_on_without_a_second_dump() {
     let place = Place::new("crash");
-    let shell = place.directory.join("shell");
+    let shell = place.directory.join("sh");
     // Copied by a program of its own: a file that this process has open for writing cannot be run.
     assert!(place.command("cp").arg("/bin/sh").arg(&shell).status().unwrap().success());
     let script = "ulimit -c 0; kill -SEGV $$";
@@ -337,4 +345,87 @@ fn a_crash_is_passed_on_without_a_second_dump() {
     assert_eq!(output.status.signal(), Some(libc::SIGSEGV));
     assert!(!output.status.core_dumped());
     place.record().assert_killed(11, "SIGSEGV");
+}
+
+/// Signals that leave a program running or only suspend it, unless it asks for something else.
+const HARMLESS: [i32; 8] = [
+    libc::SIGCHLD,
+    libc::SIGCONT,
+    libc::SIGSTOP,
+    libc::SIGTSTP,
+    libc::SIGTTIN,
+    libc::SIGTTOU,
+    libc::SIGURG,
+    libc::SIGWINCH,
+];
+
+/// Goal: 001/FR-004 for every signal that ends programs, also for those that a C library reserves
+/// for itself (32 and 33 in glibc, 32 to 34 in musl): the tool ends as the command does, without a
+/// crash dump, and the record names the signal. Method: send each of them from outside to `sleep`,
+/// which treats none of them in its own way, in a direct run and through the tool. A limit of one
+/// byte keeps the system from creating dumps of the command, which can take seconds each. A limit
+/// of 0 would have no effect where a program collects them.
+#[test]
+fn every_signal_ends_the_tool_like_the_command() {
+    let place = Place::new("every-signal");
+    require("sleep");
+    require("prlimit");
+    let arguments = ["sh", "-c", "prlimit --core=1 --pid $$; echo $$; exec sleep 60"];
+    let mut signals_tested = 0;
+    for signal in (1..=64).filter(|signal| !HARMLESS.contains(signal)) {
+        let mut direct = place.command(arguments[0]);
+        direct.args(&arguments[1..]);
+        let ends_by = |command: &mut Command| {
+            let (mut child, process) = start(command);
+            send_signal(process, signal).unwrap();
+            wait(&mut child)
+        };
+        assert_eq!(ends_by(&mut direct).signal(), Some(signal), "in a direct run");
+        let status = ends_by(&mut place.logrun(&arguments));
+        assert_eq!(status.signal(), Some(signal), "through the tool: {status}");
+        assert!(!status.core_dumped(), "signal {signal}");
+        let record = place.records().pop().unwrap();
+        record.assert_killed(i64::from(signal), signal_name(signal));
+        assert_eq!(record.recording, "complete", "signal {signal}");
+        signals_tested += 1;
+    }
+    assert_eq!(signals_tested, 56);
+    assert_eq!(place.records().len(), signals_tested);
+}
+
+/// Goal: signals that were blocked when the tool started are blocked for the command too, also if a
+/// C library reserves them. Method: block some with a direct system call, and let the command show
+/// its blocked signals: directly, through the tool, and through a tool that replaces itself with
+/// the command, because a pipe cannot be created before or after the tool has changed its signals.
+#[test]
+fn blocked_signals_stay_blocked() {
+    const BLOCK: &str = "import ctypes, os, sys
+number = {'x86_64': 14, 'aarch64': 135}[os.uname().machine]
+mask = ctypes.c_uint64(sum(1 << (signal - 1) for signal in (32, 33, 34, 40)))
+call = ctypes.CDLL(None).syscall
+block, size = 0, ctypes.c_size_t(8)
+assert call(ctypes.c_long(number), block, ctypes.byref(mask), None, size) == 0
+os.execvp(sys.argv[1], sys.argv[1:])";
+    let place = Place::new("blocked");
+    let command = ["grep", "SigBlk", "/proc/self/status"];
+    let start_blocked = |arguments: &[&str]| {
+        let mut python = place.command("python3");
+        python.args(["-c", BLOCK]).args(arguments);
+        python
+    };
+    let expected = "SigBlk:\t0000008380000000\n";
+    let direct = run(&mut start_blocked(&command));
+    assert_eq!(text(&direct.stdout), expected, "{direct:?}");
+    let through_tool = [&[LOGRUN], &command[..]].concat();
+    let output = run(&mut start_blocked(&through_tool));
+    assert_eq!(text(&output.stdout), expected, "{output:?}");
+    assert_eq!(text(&output.stderr), "");
+    place.record().assert_exited(0);
+    if cfg!(feature = "fault_injection") {
+        for fault in ["pipe:1:24", "pipe:2:24"] {
+            let output = run(start_blocked(&through_tool).env("LOGRUN_FAULT", fault));
+            assert_eq!(text(&output.stdout), expected, "{fault}");
+            assert!(text(&output.stderr).contains("output cannot be captured"), "{fault}");
+        }
+    }
 }

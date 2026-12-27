@@ -246,15 +246,17 @@ fn cut_records_keep_both_ends() {
 }
 
 /// Goal: order and time of output can be reconstructed. Method: write to both streams in turn with
-/// pauses, and sort the segments by their order.
+/// pauses, and sort the segments by their order. The store exists already and is in memory, because
+/// output that has to wait for the disk loses its order across the streams.
 #[test]
 fn arrival_order_covers_both_streams() {
-    let place = Place::new("order");
+    let place = Place::in_memory("order");
+    run(&mut place.logrun(&["true"]));
     let script = "for i in 1 2 3; do echo o$i; sleep 0.1; echo e$i >&2; sleep 0.1; done";
     let output = run(&mut place.logrun(&["sh", "-c", script]));
     assert_eq!(text(&output.stderr), "e1\ne2\ne3\n");
     let query = "SELECT group_concat(CAST(bytes AS TEXT), ''), count(*), max(arrived_us)
-        FROM (SELECT * FROM run_output ORDER BY arrival_order)";
+        FROM (SELECT * FROM run_output WHERE run_id = 2 ORDER BY arrival_order)";
     let row = place.query(query, &[]).remove(0);
     assert_eq!(row[0].text(), "o1\ne1\no2\ne2\no3\ne3\n");
     assert_eq!(row[1].number(), 6);
