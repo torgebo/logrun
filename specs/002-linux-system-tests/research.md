@@ -1,0 +1,362 @@
+# Research: Linux System Tests
+
+**Date**: 2026-12-27 | **Plan**: [plan.md](./plan.md)
+
+Requirements of [spec 001](../001-command-capture/spec.md) and
+[spec 003](../003-drop-glibc/spec.md) are written as 001/FR-004 and 003/FR-001.
+
+Decisions marked with "tried" were tried with real virtual machines: a prototype of the runner started
+the two most different systems, Alpine 3.25 and AlmaLinux 8, and ran the scenarios C03 to C05, C07, C25
+and C28 in them. The results are under [Trial](#trial).
+
+## Results
+
+| Question | Result |
+|----------|--------|
+| How can the tests use the hardware support for virtual machines? | By running as the developer and not as a Nix build (R1). No administrator is needed. |
+| Are there official images for all 11 systems? | For 10, with fixed version numbers. The NixOS image is built from its configuration (R5). |
+| Can real disk faults be produced? | Yes, tried: hanging, errors, slow disk and power failure (R8). |
+| Does the tool work on kernel 4.18? | Yes, tried on AlmaLinux 8. The newest system call it uses exists since 2.6.36 (R10). |
+| Does the tool follow spec 001 on a disk that hangs? | **No.** The caller waits until the disk responds, not 5 seconds. A very slow disk has the same effect (R9). |
+| How much has to be downloaded? | About 7 GB for x86_64 and 1.1 GB more for aarch64 (R14) |
+
+## Decisions
+
+### R1. The tests run as the developer, not as a Nix build
+
+- **Finding**: Nix offers its builds the feature `kvm`, and `/dev/kvm` exists in the build environment.
+  But the build accounts are not in the group `kvm` and cannot open it. The developer's account can.
+  Nix's own tests for complete systems would therefore run in emulation, without saying so.
+- **Decision**: Nix provides the emulator, the images and the runner. The runner is then started like
+  any other program, with the developer's rights.
+- **Rationale**: This needs no change by an administrator (FR-003). It also makes other requirements
+  possible that a Nix build does not allow: testing any given file (FR-020), a result for each
+  scenario even if others fail (FR-005), opening a system (FR-006), and several machines at once,
+  although Nix is set to one task at a time.
+- **What is lost**: Nix does not isolate the runner. The test systems have no connection to the
+  internet (R7), and the runner writes only to `target/system-tests/`.
+- **Alternatives**: Adding the 32 build accounts to the group `kvm` works only after a change to the
+  system on each computer, and solves none of the other points.
+
+### R2. Plain Nix files and a start script
+
+- **Decision**: `tests/system/default.nix` with one pinned version of the package collection, and the
+  shell script `tests/system/run` as the documented command.
+- **Rationale**:
+  - The newer form ("flakes") is switched off in the installed Nix 2.36.1 and calls itself
+    experimental. It would need an option in each command, and it ignores files that are not in git.
+  - The checks of FR-019 have to come before Nix starts to download, otherwise the 10 seconds of
+    SC-009 cannot be kept. A shell script can do that.
+  - The script also finds Nix if the shell does not know it yet, as was the case here.
+- **Version**: The branch `nixos-26.11`, which also provides the NixOS test system. On the day of
+  planning this was `nixos-26.11.3765.6aa7b2cef3e5`.
+
+### R3. A runner of our own
+
+- **Decision**: A runner in Python that uses only Python's standard library. The scenarios are Python
+  functions that send shell commands to the test system.
+- **Rationale**: The candidates were examined:
+
+| Candidate | Why not |
+|-----------|---------|
+| Test driver of NixOS | Made for NixOS machines. Others need an extra service in the image that speaks its private protocol, and Alpine has no systemd to start it. One test is one Nix build (R1), and there is no result for each scenario. Its part for machines alone has 2,232 lines, without a promise of stability. |
+| [nix-vm-test](https://github.com/numtide/nix-vm-test) | Supports Ubuntu, Debian, Fedora, Rocky and Arch, but not Alpine, openSUSE or NixOS. It builds its images in a Nix build that needs `kvm` (R1). |
+| Rust, as in the other tests | Rust's standard library has no JSON, which the emulator's control channel uses, and no process pool. That would mean new dependencies. |
+
+- **Consequence**: The project gets a second language, but only in `tests/system/`. The rules for
+  function and line length apply there too, and `tests/style.rs` checks them.
+
+### R4. The program file comes from the documented build
+
+- **Decision**: Without `--program`, the script runs `cargo build --release` and tests the result. Nix
+  does not compile the tool.
+- **Rationale**: It is then exactly the file that users get (FR-010). A build by Nix would differ in the
+  C compiler and would have to repeat the pinned version of Rust. Its C compiler for musl is also not in
+  the public cache, so it would first be compiled itself.
+- **Consequence**: Besides Nix, the tests need the software for building that the README lists.
+
+### R5. Images of the systems
+
+- **Decision**: The suppliers' official cloud images, with a fixed version and a checksum in
+  `systems.json`. The runner downloads them with the `curl` that Nix provides, verifies them and adds
+  them to the Nix store.
+- **Why not by Nix itself**: For Nix, such a download is a build. It has no progress bar of its own and
+  starts again from the beginning after an interruption (FR-022). An image added by the script gets
+  exactly the path that Nix expects for it, so Nix does not download it again (tried with Alpine 3.25).
+  If it is missing, Nix still can.
+- All of these addresses existed on 27 December 2026. [images.tsv](./images.tsv) has them in full, with
+  size and the supplier's checksum:
+
+| System | Image | MB |
+|--------|-------|----|
+| Debian 12 | `cloud.debian.org`, bookworm, genericcloud, 20261217-2695 | 348 |
+| Debian 13 | `cloud.debian.org`, trixie, genericcloud, 20261217-2695 | 341 |
+| Ubuntu 22.04 | `cloud-images.ubuntu.com`, release-20261213 | 704 |
+| Ubuntu 26.04 | `cloud-images.ubuntu.com`, release-20261212 | 846 |
+| AlmaLinux 8 | GenericCloud 8.10-20261123 | 1,807 |
+| AlmaLinux 10 | GenericCloud 10.3-20261207.0 | 520 |
+| Alpine 3.22 | nocloud 3.22.4, bios, cloudinit | 182 |
+| Alpine 3.25 | 3.25.0, cloudinit | 160 |
+| Fedora 45 | Cloud Base Generic 45-1.4 | 606 |
+| openSUSE Leap 16.1 | Minimal-VM Cloud, Build4.11 | 342 |
+| NixOS 26.11 | Built, see below | about 500 |
+| AlmaLinux 10, aarch64 | GenericCloud 10.3-20261207.0 | 464 |
+| Alpine 3.25, aarch64 | 3.25.0, cloudinit | 206 |
+
+- **NixOS** has no such image. The usual way to build one starts a virtual machine inside a Nix build
+  (R1). The module `image/repart.nix` does not need one, so it is used.
+- **Alternatives**: Installing each system from its packages would not give the "standard installation"
+  that FR-010 asks for. Container images have no kernel and no service manager.
+
+### R6. A fresh system for each scenario
+
+- **Decision** (tried): Each image is started once to set up accounts and keys through `cloud-init`,
+  which the official images contain, and is then shut down. This prepared image is kept. Each scenario
+  starts from an empty layer on top of it, which is deleted afterwards.
+- **Rationale**: The first start of an image is slow and always the same. The layer guarantees FR-002 at
+  almost no cost.
+- **If starting takes too long** (SC-004): Continue from a saved state of the running machine. This is
+  not the first choice, because the clock and random numbers would then be the same in each scenario.
+
+### R7. Connection to the test system
+
+- **Decision** (tried): Commands go over SSH, through a port that only the developer's computer can
+  reach. The system's messages and its console are on a serial line, which the runner records. The
+  emulator's control channel is used for power failures and slow disks.
+- **Rationale**: SSH works the same on all systems, provides real remote logins (C10, C11), and needs no
+  extra service. With the network option `restrict=on`, the system reaches neither the internet nor the
+  developer's computer, but the forwarded port still works
+  ([QEMU documentation](https://www.qemu.org/docs/master/system/invocation.html)).
+
+### R8. Real disk faults
+
+- **Decision** (tried): The store is on a disk of its own, which the program `nbdkit` provides
+  outside the test system:
+
+```text
+test system → pause → error → cache → file
+```
+
+| Fault | How | Corner cases |
+|-------|-----|--------------|
+| Disk stops responding | The [pause filter](https://manpages.debian.org/trixie/nbdkit/nbdkit-pause-filter.1.en.html) holds all requests until it is told to go on, and confirms both | C04 |
+| Disk reports errors | The [error filter](https://manpages.debian.org/trixie/nbdkit/nbdkit-error-filter.1.en.html) returns errors as long as a certain file exists | C03 |
+| Power failure | The [cache filter](https://manpages.debian.org/trixie/nbdkit/nbdkit-cache-filter.1.en.html) keeps writes until the system flushes them. The emulator and `nbdkit` are killed together, so everything that was not flushed is lost | C05 |
+| Very slow disk | The emulator limits the speed, and the limit can be changed while the system runs | C28 |
+| Full disk, quota, read-only, `noexec` | Inside the test system, with its own means | C01, C02, C17 |
+
+- **Rationale**: Killing only the emulator would not be a real power failure: what the system has
+  written but not flushed would survive on the developer's computer.
+- **Two settings matter**: The emulator must pass errors on (`werror=report`), because by default it
+  stops the machine when the disk is full. The disk must be connected as `virtio-blk`, which waits for a
+  silent disk without a time limit.
+- **Why a disk of its own**: If the system's disk hangs, the command hangs too, also in a direct run.
+- **Alternatives**: `dmsetup` inside the test system can do some of this, but is not installed
+  everywhere and needs other commands on each system.
+
+### R9. A hanging disk keeps the tool from ending
+
+- **Finding**: 001/FR-022 allows 5 seconds of waiting for storage. With a disk that stops responding,
+  the tool does not keep this. At first, the store was put on a file system in user space
+  (`fuse-overlayfs`), which was frozen at six different moments of a run and thawed after 14 seconds:
+
+| | Result in 6 of 6 runs |
+|---|---|
+| Output | All 200 lines reached the caller |
+| Warning | `record 2 is incomplete: storage held the command up for more than 5000 ms` |
+| Status | 3, as in a direct run |
+| End of the tool | Only when the file system responded again, after 14.3 to 15.3 seconds instead of at most 7.3 |
+
+- **Confirmed on a virtual disk** (C04): The disk stopped for 15 seconds. The warning came after 5
+  seconds, and the tool ended 0.9 seconds after the disk was back.
+- **Slow disks have the same effect** (C28). A run that prints 8 MB, with a store at its size limit,
+  takes 0.1 seconds on a fast disk. With a limited disk it took:
+
+| Speed of the disk | Nothing else unsaved | 80 MB unsaved from earlier runs |
+|-------------------|----------------------|---------------------------------|
+| 20 MB/s | 4.2 and 0.3 s | 8.6 s |
+| 5 MB/s | 15.9 and 15.7 s | 19.5 s |
+| 1 MB/s | 9.7 and 9.8 s | more than 75 s |
+
+  At most 5.1 seconds are allowed. There was no warning, because the records were complete.
+- **Cause**: The storage thread is inside a sync that the kernel does not interrupt, not even for
+  SIGKILL. Samples at 5 MB/s show that the main thread ended after about 5 seconds, as intended, but
+  the kernel tells the caller only once all threads have ended.
+- **Existing tests** did not notice, because their simulated failures return an error or hold a lock.
+  Both can be interrupted.
+- **Options**, between which FR-018 lets the requester choose:
+
+| | A. Known limit | B. Storage in a process of its own |
+|---|---|---|
+| Change | One entry in the list of known limits. C04 checks that output, warning and status are right, and that the tool ends as soon as the disk responds | The storage thread becomes a second process. The queue moves to shared memory, and waking each other needs other means |
+| Effect | On a hanging disk, the caller waits until it responds | The tool ends after 5 seconds. The second process stays until the disk responds, and can then still mark the record |
+| Cost | None for the tool | A change to the central parts `queue.rs`, `recorder.rs` and `run.rs`, and to principle VI of the constitution, which allows a thread |
+| New risks | None | A process that remains after the run, for example in a service (C09), and signals that reach two processes |
+
+- **Decision** of the requester on 27 December 2026: A, for hanging and for very slow disks. The output
+  is not held up, the result is right, and a disk that is silent for more than 5 seconds usually stops
+  the command itself as well. B would be worth a specification of its own if the store is to be used on
+  unreliable disks. The plan records A as an exception.
+
+### R10. Old kernels
+
+- **Finding**: `strace` recorded the finished program in six situations: normal run, 30 MB of output,
+  command not found, killed command, terminal, and a store at its size limit. It used 43 different
+  system calls. The newest are `prlimit64` (Linux 2.6.36) and `pipe2` (2.6.27), according to the manual
+  page `syscalls(2)`. No newer option of an older call was seen.
+- **Conclusion**: The oldest kernel of the test systems, 4.18 in AlmaLinux 8, is no problem. The trial
+  confirms it. Rare paths that neither has reached remain open, which is what the tests are for.
+
+### R11. Programs from the supplier
+
+- **Need**: Some scenarios need programs in the supplier's version that the image may not contain:
+  pagers and editors (C12), a terminal multiplexer (C11), container software (C18), the database client
+  (C22), tools for quotas (C01).
+- **Decision** (not tried): For each system, a file `packages/<system>.json` lists the packages with
+  address and checksum, including what they depend on. A maintenance command creates it by asking the
+  system's own package manager. The runner downloads the packages like the images (R5), because Nix
+  would show no progress for them either. A scenario that needs them installs them without a network.
+- **NixOS** has no packages of this kind. The programs are a second result of `nixos.nix`, which is
+  copied into the system with `nix-store --export` and `--import`.
+- **Rationale**: Only the package manager knows what the image already contains. FR-004 requires fixed
+  versions. The tool itself is tested without these packages first (C25).
+- **Known exclusion** for C22: AlmaLinux 8, whose client is older than 3.38, and Ubuntu 22.04, which has
+  3.37.2. Debian 12 has 3.40.1.
+- **Possible exclusion** for the quota part of C01: some cloud kernels leave out support for quotas.
+
+### R12. No compiled helpers in the test systems
+
+- **Decision**: Scenarios use the shell and Python, which `cloud-init` needs and which is therefore on
+  each image. The configuration of the NixOS image adds it.
+- **Tried** on Ubuntu, and all as in a direct run:
+  - Blocking the signals 32 to 34 before the tool starts: ten lines of Python with a direct system call.
+  - Ending by the signals 32 to 34: `kill` in the shell gives the status 160, 161 and 162.
+- **One finished program is brought along**: C25 and C18 need a program without libraries. The package
+  collection has `pkgsStatic.busybox`, and the public cache provides it for both architectures.
+- **Loader variables** (C27): A missing library in `LD_PRELOAD` leads to a message with glibc, but is
+  ignored silently on Alpine. The scenario therefore names an existing library and looks for it in the
+  memory map of the command, where it must be, and of the tool, where it must not be.
+
+### R13. aarch64
+
+- **Decision** (not tried): The emulator for all processors instead of the one for the computer's own,
+  with the images of AlmaLinux 10 and Alpine 3.25. For C24, the kernel package `kernel-64k` of
+  AlmaLinux 10 is installed when the image is prepared.
+- **Program file**: On x86_64, it is built with `clang` and musl's headers for aarch64, the way that
+  `tests/alpine/check_aarch64.sh` already does. Nix provides both, so no container is needed.
+- **On an ARM computer**, the same images run with hardware support, and the documented build creates
+  the program file.
+
+### R14. Time, memory and disk space
+
+| Resource | Estimate | Basis |
+|----------|----------|-------|
+| Download, x86_64 | About 7 GB | Images 5.9 GB and programs 0.5 GB (measured), NixOS about 0.5 GB (estimated) |
+| Supplier's packages (R11) in addition | Not known | Known when the lists exist. `podman` with its dependencies will be the largest part |
+| Download, aarch64 in addition | 1.1 GB | Images 0.7 GB, larger emulator 0.5 GB (measured) |
+| Disk space, x86_64 | About 21 GB | Images 5.9 and programs 2.0 GB (measured), prepared images 5.5 and running machines 8 GB (estimated) |
+| Memory | 12 GB | 8 machines with 1.5 GB each (tried) |
+| Complete x86_64 run | 15 to 37 minutes | 297 tests, 8 at a time. C25 with 8 machines at once takes 18 seconds on Alpine and 35 on AlmaLinux 8 (measured), other scenarios up to a minute |
+
+- All of this is within the limits of the specification: 30 GB of disk space, 16 GB of memory and 60
+  minutes (SC-004). The processor is the limit: more than 8 machines at once would not help.
+
+### R15. Checking that the tests notice faults
+
+- **Decision**: Five small patches in `tests/system/broken/`, one for each fault of SC-003. A script
+  applies each to a copy of the source code, builds it, and runs the scenario that must fail.
+- **Rationale**: Such a program differs from the real one only in the fault. A patch that no longer fits
+  the source code is reported, so the check cannot pass by accident.
+
+### R16. The overview of requirements
+
+- **Decision**: Each scenario names the requirements it checks. The runner creates the overview
+  `tests/system/COVERAGE.md` from this and from the lists in both specifications. A test fails if the
+  file is out of date or a requirement is neither checked nor listed with a reason.
+
+## Trial
+
+On 27 December 2026, with the release build of commit `28d4499`, on the developer's computer (8 cores),
+as the developer and without administrator rights.
+
+### Alpine 3.25 (kernel 7.3, musl, OpenRC)
+
+| Question | Result |
+|----------|--------|
+| Does the image start and accept the setup (R6, R7)? | Yes. First start with setup 23 seconds, prepared layer 2 MiB |
+| How long does a start take? | 12.5 seconds until the first command, of which 2 before the kernel |
+| Is the system cut off from the internet? | Yes, while SSH works |
+| Basic scenario (C25) | Same output and status as direct, for 1 MiB of input, exit code 7, SIGTERM, signal 34 and a missing command. All records right |
+| 100 first runs at once (C07) | 100 complete records in 1.6 seconds |
+| Disk stops for 2 seconds (C04) | Not noticeable, record `complete` |
+| Disk stops for 15 seconds (C04) | Output and status right, warning after 5 seconds, end 0.9 seconds after the disk was back (R9) |
+| Write errors (C03) | Output and status right, one warning: `the disk failed to save data` |
+| Power failure (C05) | The three finished records are unchanged. The run in progress left no record. The next run was recorded |
+| Does the store disk forget what was not flushed (R8)? | Yes. What was flushed is still there |
+| Slow disk (C28) | Runs take longer than spec 001 allows (R9) |
+| Eight machines at once, each with C25 | 17.7 seconds in total, 8 of 8 passed |
+
+### AlmaLinux 8 (kernel 4.18, glibc 2.28, systemd, SELinux enforcing, XFS)
+
+The same setup description and the same scenarios worked without changes.
+
+| Question | Result |
+|----------|--------|
+| First start with setup, prepared layer | 12.5 seconds, 22 MiB |
+| How long does a start take? | 7.7 seconds alone, about 15 with 4 machines at once, 26 to 30 with 8 |
+| Basic scenario (C25), 100 first runs at once (C07) | As on Alpine. The 100 runs took 3.4 seconds. SELinux refused nothing |
+| Disk stops (C04), write errors (C03), power failure (C05) | As on Alpine. After 15 seconds of silence, the tool ended as soon as the disk was back |
+| Slow disk with 5 MB/s (C28) | 5.5 and 0.5 seconds, less than on Alpine, whose store disk had ext4 instead of XFS |
+| Eight machines at once, each with C25 | 35 seconds in total, 8 of 8 passed, processors 97 % busy |
+
+### What the trial has changed
+
+- **The disk to start from has to be named.** Otherwise the emulator tried the empty store disk first
+  and did not start at all.
+- **The boot menu waits 10 seconds** for a key. The runner presses Enter.
+- **`cloud-init` is switched off after the preparation** (`/etc/cloud/cloud-init.disabled`). At the next
+  start, it would otherwise look for its data on the network, which is blocked, and not finish.
+- **`tester` needs a password.** SSH refuses an account without one, because it counts as locked.
+- **A failed connection must not look like a status.** SSH reports it as 255, which a command can also
+  return. In the first attempt, both the direct run and the run with the tool failed in this way, and
+  the comparison said "same". The runner therefore sends the status separately.
+- **The scenarios have to force a sync.** During a run, the tool only waits for the disk when it creates
+  the store or merges the log. With little output, a hanging or failing disk goes unnoticed, and the
+  scenario would test nothing. C03 and C04 therefore print 10 MB with pauses.
+- **The state of the threads is read from `/proc/*/task/*/stat`.** `pidof` on AlmaLinux 8 no longer
+  lists the tool once its main thread has ended, and its kernel does not name what a thread waits for.
+  State `D` of the storage thread was visible on both systems.
+- **The images stay compressed.** With unpacked images, eight AlmaLinux machines were done in 31
+  instead of 35 seconds (one measurement each). In return, 11 unpacked images of that size would need
+  up to 27 GB more (estimated).
+
+### Settings that worked
+
+The prototype was only a trial and is not part of the project. The runner takes over these settings:
+
+| Part | Setting |
+|------|---------|
+| Machine | `-machine q35,accel=kvm -cpu host -smp 2 -m 1536 -display none -no-reboot`, `virtio-rng-pci` |
+| System disk | Layer from `qemu-img create -f qcow2 -b IMAGE -F qcow2`, `virtio-blk-pci` with `serial=system,bootindex=1` |
+| Store disk | `file=nbd+unix:///?socket=…,format=raw,cache=writeback,werror=report,rerror=report`, `virtio-blk-pci` with `serial=store`. In the system, `/sys/block/vd*/serial` tells which one it is |
+| Network | `-netdev user,restrict=on,hostfwd=tcp:127.0.0.1:PORT-:22`, `virtio-net-pci` |
+| Firmware `uefi` | `edk2-x86_64-code.fd` read-only and a copy of `edk2-i386-vars.fd`, both as `if=pflash` |
+| nbdkit | `-f --exit-with-parent -U SOCKET --filter=pause --filter=error --filter=cache file DISK pause-control=SOCKET error=EIO error-pwrite-rate=100% error-zero-rate=100% error-trim-rate=100% error-file=FILE cache=writeback`, with `TMPDIR` in the folder of the machine |
+| Pause, resume | Send `p` or `r` to the control socket. The answer is the same letter as a capital |
+| Slow disk | Command `block_set_io_throttle` of the control channel with `bps_wr`, all other limits 0 |
+| Boot menu | Key `ret` by `send-key` during the first 6 seconds |
+| Setup disk | ISO file with the label `cidata`, made by `xorriso -as mkisofs -J -r` from `user-data` and `meta-data`, only at the first start |
+| Accounts | `disable_root: false`, the public key for each account, `lock_passwd: false` and a random `plain_text_passwd` |
+| Status of a command | The command is sent as `(COMMAND); s=$?; printf '\nstatus %s\n' $s >&2`. Without the last line, the connection has failed |
+| Copying the tool | `cat` over SSH, `chmod 755`, and `restorecon` if the system has it |
+| Output that forces a sync | 10 times 1 MB with pauses of 0.3 seconds. The disk trouble starts after 0.8 seconds |
+| Store at its limit | `LOGRUN_STORE_SIZE_MIB_MAX=84 LOGRUN_HEAD_SIZE_MIB_MAX=8 LOGRUN_TAIL_SIZE_MIB_MAX=1` and 9 runs with 8 MB each, then `sync` before the disk becomes slow |
+
+## Sources
+
+- [nbdkit pause filter](https://manpages.debian.org/trixie/nbdkit/nbdkit-pause-filter.1.en.html),
+  [error filter](https://manpages.debian.org/trixie/nbdkit/nbdkit-error-filter.1.en.html),
+  [cache filter](https://manpages.debian.org/trixie/nbdkit/nbdkit-cache-filter.1.en.html)
+- [QEMU: options of the emulator](https://www.qemu.org/docs/master/system/invocation.html)
+- [nix-vm-test](https://github.com/numtide/nix-vm-test)
+- Maintenance dates of the distributions: [endoflife.date](https://endoflife.date)
