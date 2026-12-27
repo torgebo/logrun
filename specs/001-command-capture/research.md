@@ -9,6 +9,8 @@ mention macOS describe that later step.
 
 ## Measured results
 
+Prototype, before the design was settled:
+
 | Question | Result |
 |----------|--------|
 | Time added to a short command (`/bin/true`, median of 200) | 1.5 ms (target: under 25 ms) |
@@ -19,9 +21,31 @@ mention macOS describe that later step.
 | Full-screen programs with the design in R2 | 11 of 11 usable, in two rounds |
 | Rust heap allocations after startup | 0, with SQLite running on a second thread |
 
-The 1 GB case is within the 150 ms that SC-004 allows. Saving the first 64 MiB costs roughly 75 ms however long the output is,
-and `head -c 1000000000 /dev/zero` prints 4.5 GB per second, so the whole command lasts only 220 ms.
-See [Speed target](#speed-target).
+Finished tool, release build, measured with `tests/performance.rs` on 2026-12-27 (Linux 7.0, 8 cores,
+encrypted NVMe SSD):
+
+| Criterion | Target | Result |
+|-----------|--------|--------|
+| SC-002: 20 rounds of 100 runs at once | all recorded | 2,000 of 2,000, median round 78 ms, slowest 86 ms |
+| SC-003: delay until output is visible | 50 ms | median 0.13 ms, slowest 0.3 ms (direct: 0.08 ms and 0.2 ms); first line of a run 1.4 ms, of the very first run 17 to 45 ms |
+| SC-004: short command | +25 ms | 0.41 ms direct, 1.82 ms recorded: +1.4 ms (slowest run 44 ms) |
+| SC-004: 1 GB to a file | +150 ms | 223 ms direct, 284 ms recorded: +61 ms |
+| SC-004: 1 GB to another program | +150 ms | 294 ms with one more `cat`, 369 ms recorded: +75 ms |
+| SC-005: memory for 10 GB | 64 MiB | 16.3 MiB, and 31.3 MiB with the largest last part |
+| SC-009: 5 GiB recorded with a limit of 1 GiB | 1,024 MiB | at most 1,020 MiB, 11 runs kept |
+
+The times are medians, as SC-004 asks for. Three things stand out:
+
+- **Slowest runs**: About every fourth of several 1 GB runs in a row finds a log above 256 MiB and has
+  to merge it (R7). It then took 0.4 to 4 seconds instead of 0.3, depending on how busy the disk was.
+- **The very first run**: Its first output waits until the new store is safely on disk. On a slower
+  disk this can take longer than the 50 ms of SC-003. It happens once per store.
+- **Another program as the reader**: The tool adds one more pipe between the command and the reader,
+  so it is compared with a pipeline that has one more `cat`. Compared with a pipeline without it,
+  1 GB takes about 140 to 160 ms longer.
+
+The build for aarch64 was tried in an emulator only: output, exit codes, signals and records were
+correct. Speed and the full test suite on such a machine have not been checked.
 
 ## Decisions
 
@@ -41,17 +65,21 @@ See [Speed target](#speed-target).
 - **Decision**: For each stream of the tool that is a terminal, the command gets its own
   pseudo-terminal with output processing turned off. The command keeps the real terminal as stdin
   and as its controlling terminal. The tool then does three things:
-  1. copies the window size, and signals the command after a change;
+  1. copies the window size, and signals the command once a new size has not changed for 50 ms. The
+     kernel's own signal comes too early, because the command's terminal does not have the new size
+     yet. Signalling at once collided with the handling of that first signal: `less` missed 15 of 72
+     changes on a busy machine, and 0 of 144 with the pause;
   2. copies terminal modes that the command sets on its pseudo-terminal to the real terminal;
-  3. passes keystrokes to the stderr terminal while a program holds that one in raw mode.
+  3. passes keystrokes to the stderr terminal while a program holds that one in raw mode. The
+     program gets 20 ms to take each key from stdin first: `more` waits for a key there before it
+     reads it from stderr, and hung in 13 of 48 trials without this delay (0 of 200 with it).
 - **Rationale**: Separate terminals alone are not enough. Without step 2, `curses` programs, `nano`
   and `htop` ignore keys. Without step 3, `less`, `more`, `man` and `git log` hang, because pagers
   [read the keyboard from the terminal behind stderr][less].
 - **Alternatives**: One shared pseudo-terminal, as `script` uses, merges stdout and stderr. Plain
   pipes were ruled out by the clarification of FR-009.
-- **Known limit**: A program that sets raw mode on the stderr terminal but reads keys from stdin
-  competes with step 3 for keystrokes. This is expected for `dialog` when its stdout is captured,
-  and has not been tested.
+- **Known limit**: A program that sets raw mode on the stderr terminal but reads keys from stdin, and
+  takes longer than 20 ms to do so, competes with step 3 for keystrokes.
 
 ### R3. One main loop, one storage thread
 
@@ -88,9 +116,11 @@ See [Speed target](#speed-target).
 ### R6. Signals
 
 - **Decision**: Handlers only write the signal and its sender to a pipe. The main loop decides:
-  - INT, QUIT and HUP sent by the terminal have already reached the command, so they are not passed
-    on. Those sent by another process are.
-  - TERM, USR1, USR2 and ALRM are always passed on.
+  - INT, QUIT, TSTP, TTIN and TTOU sent by the kernel come from the terminal and have already
+    reached the command, so they are not passed on. The same goes for HUP, unless the tool leads the
+    session: then the kernel tells only the tool that the terminal is gone.
+  - Everything else is passed on: signals from other processes, and kernel timers (ALRM) that were
+    set before the tool replaced its caller.
   - When the command stops, the tool finishes its current transaction, forwards what is left and
     stops itself. It passes on CONT when resumed.
   - Once the command has exited, HUP, INT, QUIT or TERM ends the wait for leftover output. The tool
@@ -105,12 +135,20 @@ See [Speed target](#speed-target).
 ### R7. Database settings
 
 - **Decision**: Write-ahead logging, `synchronous=NORMAL`, 16 KiB pages, incremental auto-vacuum and
-  an 8 MiB hard memory limit. On macOS also `checkpoint_fullfsync`. Automatic checkpoints are off:
-  the storage thread runs one when it is idle and the log exceeds 4 MiB, or at once above 256 MiB.
+  an 8 MiB hard memory limit. On macOS also `checkpoint_fullfsync`. Automatic checkpoints are off.
+  The log is merged once it exceeds 4 MiB:
+  - during a run while no output is waiting, but only after the run has lasted 10 ms for each MiB of
+    the log, so that a pause is likely to be long enough;
+  - at the end of a run if the log is no larger than 8 MiB, or larger than 256 MiB.
 - **Rationale**: SQLite documents that this mode [can lose recent transactions in a power failure
   but does not corrupt the file][wal], which is what the spec asks for. Moving checkpoints out of
   the busy phase raised write speed from about 390 to 1,900 MiB/s.
-- **Alternatives**: 4 KiB pages reached 1,230 MiB/s; 32 and 64 KiB pages gained little more.
+  Merging waits for the disk twice. For the 65 MiB of a long output that took between 0.1 and 2
+  seconds on the development machine, depending on how busy the disk was, so the end of a run must
+  not wait for it (SC-004).
+- **Alternatives**: 4 KiB pages reached 1,230 MiB/s; 32 and 64 KiB pages gained little more. Merging
+  at the end of every run, as first planned, made runs with 1 GB of output 0.1 to 0.8 seconds longer
+  (median, over three measurements).
 
 ### R8. Creating the store
 
@@ -126,9 +164,9 @@ See [Speed target](#speed-target).
   - If storage fails or uses up its 5 seconds, stop recording and keep forwarding. The main loop
     sends a stop request through its queue. The storage thread checks for it inside SQLite's busy and
     progress callbacks, so it also ends a call that is still running.
-  - The storage thread then makes at most 10 attempts to mark the run incomplete, with pauses that
-    double from 1 second (about 17 minutes in total). The main loop never waits for this. If no
-    attempt succeeds, the record stays `unfinished`.
+  - The storage thread then makes at most 10 attempts to mark the run incomplete, the first at once
+    and the others after pauses that double from 1 second (about 8.5 minutes in total). The main
+    loop never waits for this. If no attempt succeeds, the record stays `unfinished`.
   - Print the warning after the command's last output, so that it does not land inside it.
 - **Rationale**: The command's result comes first (FR-021, FR-022).
 
@@ -143,11 +181,17 @@ See [Speed target](#speed-target).
 
 ### R11. Keeping the store within its limit
 
-- **Decision**: After a run is recorded, merge the write-ahead log and cut it back to 4 MiB. Then
-  compare the size of the database file plus its log with the limit. If it is over, delete the
-  oldest finished runs, one per transaction, and shrink the file in steps of 1 MiB.
-- **Rationale**: Shrinking 64 MiB in one step grew the log to 68 MB. In steps it stayed below 6 MB,
-  and no step took longer than 15 ms, so other runs are not held up.
+- **Decision**: After a run is recorded, delete the oldest finished runs, one per transaction, until
+  all output fits into the limit minus two reserves: 1/8 of the limit, at most 256 MiB, for the log,
+  and as much, at most 160 MiB, for the next run. Space of deleted runs is used again. Only if the
+  file is still too large, for example after a very long run or a change of the setting, shrink it in
+  steps of 1 MiB. If file and log together exceed the limit, merge the log.
+- **Rationale**: Deleting takes a few milliseconds, because SQLite only notes which pages are free.
+  Shrinking moves pages and waits for the disk. With the reserves, a store at its limit needs that
+  only rarely: a run of 64 MiB takes 84 ms (median) there, instead of 875 ms when the file was cut
+  back after each run. With the default limit, the reserves are 4% of the store.
+- **Steps when shrinking**: Shrinking 64 MiB in one step grew the log to 68 MB. In steps it stayed
+  below 6 MB, and no step took longer than 15 ms, so other runs are not held up.
 
 ### R12. Bounded number of segments per run
 

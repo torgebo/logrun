@@ -18,8 +18,8 @@ logrun --version
 
 ## Settings
 
-Settings are environment variables holding a whole decimal number, except for the path. The command
-inherits them, so a nested `logrun` uses the same settings.
+Settings are environment variables holding a whole decimal number, except for the path. The
+command inherits them, so a nested `logrun` uses the same settings.
 
 | Variable | Default | Allowed | Meaning |
 |----------|---------|---------|---------|
@@ -35,7 +35,8 @@ Default store:
 - Linux: `$XDG_DATA_HOME/logrun/logrun.db`, or `~/.local/share/logrun/logrun.db`
 - macOS (later release): `~/Library/Application Support/logrun/logrun.db`
 
-New directories get mode 0700 and new files 0600.
+New directories get mode 0700 and new files 0600. Besides the database file, the store consists of
+files with the same name and the endings `-wal`, `-shm` and `-lock`.
 
 ## Exit status
 
@@ -49,8 +50,8 @@ New directories get mode 0700 and new files 0600.
 A command can also return 125, 126 or 127 itself. The record shows which it was: `exited` or
 `not_started`.
 
-If others still hold the command's output open after it has exited, HUP, INT, QUIT or TERM ends that
-wait. The exit status stays that of the command.
+If others still hold the command's output open after it has exited, HUP, INT, QUIT or TERM ends
+that wait. The exit status stays that of the command.
 
 ## Messages
 
@@ -60,26 +61,64 @@ wait. The exit status stays that of the command.
   - `logrun: warning: run not recorded: <reason>`
   - `logrun: warning: record <run_id> is incomplete: <reason>`
 - If capture cannot be set up, the first of these is printed before the command starts.
+- Other messages:
+  - `logrun: <command>: <reason>` if the command could not be started
+  - `logrun: cannot write to stdout: <reason>`, and the same for stderr, if output could not be
+    forwarded for another reason than a closed reader
+  - `logrun: internal error: <reason>` if the tool finds a fault in its own logic. It then stops
+    at once with SIGABRT, and the store stays usable.
 
 ## Fixed limits
 
 | Limit | Value | When reached |
 |-------|-------|--------------|
 | Data waiting for storage | 8 MiB or 4,096 pieces of output | The command waits, within `LOGRUN_STORAGE_WAIT_MS_MAX`. |
-| Database memory | 8 MiB | Treated as a storage failure. |
-| Segment | 64 KiB | A new segment starts. |
+| Piece of output that is stored as one segment | 64 KiB, or what arrives within 10 ms | A new segment starts. |
 | Segments with exact timing | 8,192 per run | Later output is collected into 64 KiB segments, so times are coarser. It is saved just as often. |
-| Unsaved output | 1 MiB or 250 ms | A commit starts. |
-| Unsaved last part | 1 second | Its changed blocks are saved. |
-| Check for changed terminal modes | Every 50 ms, only at a terminal | Changes are copied to the real terminal. |
-| Attempts to mark a run incomplete | 10, with pauses doubling from 1 second | The record stays `unfinished`. |
-| Write-ahead log | 4 MiB when idle, 256 MiB when busy | It is merged into the database file. |
+| Unsaved output | 1 MiB, 2,048 pieces or 250 ms | It is committed. |
+| Unsaved last part | 500 ms | Its changed blocks are saved. |
+| Database memory | 8 MiB, of which 2 MiB cache | Treated as a storage failure. |
+| Waiting for another program's lock | 60 seconds | Treated as a storage failure. If the command has to wait too, `LOGRUN_STORAGE_WAIT_MS_MAX` ends it earlier. |
+| Attempts to mark a run incomplete | 10, with pauses doubling from 1 second (8.5 minutes in total) | The record stays `unfinished`. |
+| Write-ahead log | 4 MiB | It is merged into the database file: during a pause, once the run has lasted 10 ms per MiB of the log, or at the end of a run if the log is up to 8 MiB. |
+| Write-ahead log that never met a pause | 256 MiB | It is merged at the end of the run, which can take seconds on a busy disk. |
+| Room set aside within the store's size limit | 1/8 of it for the log, at most 256 MiB, and 1/8 for new output, at most 160 MiB | The oldest finished runs are deleted. |
+| Runs deleted, or skipped because they are in progress, after one run | 10,000 each | The next run continues. |
+| Output still accepted when the wait for background processes ends | 1 MiB per stream | The rest is neither forwarded nor recorded. |
+| Check for changed terminal modes and window size | Every 50 ms, only at a terminal | Changes are copied. The command is told about a new size once it has not changed for that long. |
+| Keys passed to a program that reads them from its stderr terminal | 1 KiB at a time, after 20 ms | The rest follows. The program gets the first chance to read them from stdin. |
+| Write to a terminal that cannot be opened a second time | 256 bytes | The rest follows once the terminal is ready. |
+| Message on stderr | 1 KiB, waiting at most 1 second | It is cut, or dropped if stderr stays blocked. |
+| Interrupted or briefly failing system call | 100 attempts | Treated as a failure of that call. |
+
+Limits without a visible effect: 64 signals and 8 reads per stream before the main loop looks for
+other events, 8 unread answers of the storage thread, a stack of 1 MiB for that thread, a pause of
+at most 1 second before it looks for work again, and steps of 1 MiB when the database file is made
+smaller.
 
 ## Known limits
 
-- With `2>&1`, the order between stdout and stderr can differ slightly from a direct run.
+- With `2>&1` or at a terminal, the order between stdout and stderr can differ slightly from a
+  direct run.
 - A signal sent to the whole process group by another process can reach the command twice.
-- A program that sets raw mode on the stderr terminal but reads keys from stdin can lose keystrokes.
+- If SIGCHLD is ignored when the tool starts, the command finds it at its default setting instead.
+- If a background process keeps the command's output open, the tool waits for it, as a pipe would.
+  Set `LOGRUN_OUTPUT_WAIT_MS_MAX` or send a signal to end that. A second signal also stops waiting
+  for a reader that has stopped reading.
+- Keys typed before a full-screen program ends can go to that program instead of the next one.
+- A program that turns off the output processing of its terminal does not turn it off in the real
+  terminal, which still moves to the start of the line at each line feed.
 - Output written straight to `/dev/tty` is not captured.
-- If the tool is killed or stopped with SIGKILL or SIGSTOP, it cannot pass that on.
+- If the tool is killed or stopped with SIGKILL or SIGSTOP, it cannot pass that on. After SIGKILL
+  the record stays `unfinished`.
+- If the disk hangs for a moment, output goes on until 8 MiB are waiting to be saved. If the tool is
+  killed with SIGKILL just then, more than the last second of output is missing from the record.
+- A record also stays `unfinished` if storage failed and could not be reached again before the end
+  of the tool.
+- The first output of the very first run waits until the new store is safely on disk, which took up
+  to 45 ms on an SSD.
+- When several commands in a row print a lot without a pause in between, the end of one of them
+  can take a few seconds longer, because the log has to be merged.
+- Copying `logrun.db` while its `-wal` file exists loses the newest records. Copy both, or use the
+  `.backup` command of `sqlite3`.
 - Durations do not include time while the computer sleeps.

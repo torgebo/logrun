@@ -45,7 +45,7 @@ allocation in project code once the command has started
 | Principle | Before research | After design | How the design meets it |
 |-----------|-----------------|--------------|-------------------------|
 | I. Safety, performance, experience | Pass | Pass | Estimates are below and backed by measurements. |
-| II. Limits | Pass | Pass, with one recorded exception | All limits are listed in [contracts/cli.md](./contracts/cli.md) and defined in `src/limits.rs`. The main loop runs without a bound, and so does the storage thread's loop (see Complexity Tracking). |
+| II. Limits | Pass | Pass, with recorded exceptions | All limits are listed in [contracts/cli.md](./contracts/cli.md) and defined in `src/limits.rs`. The main loop runs without a bound, and so does the storage thread's loop (see Complexity Tracking). |
 | III. Memory at startup | Pass | Pass | The allocator stops the tool if project code allocates after the command has started. SQLite is the named exception, with a hard limit of 8 MiB. |
 | IV. Assertions and errors | Pass | Pass | Storage and system failures have defined outcomes (R9). A broken invariant stops the tool. Commits keep the store usable at any point. |
 | V. Small functions | Pass | Pass | Checked by Clippy settings and `tests/style.rs`. |
@@ -53,17 +53,18 @@ allocation in project code once the command has started
 | VII. System edge cases | Pass | Pass | One platform layer. Directory sync on creation, no repeated sync after a failure. |
 | Technical constraints | Pass | Pass | Two direct dependencies, both allowed. `unsafe` only in `src/platform/` and the entry point in `src/main.rs`, which counts as part of that layer. |
 
-One exception is needed and recorded under Complexity Tracking. Checked against constitution 1.1.0, which requires tests on every platform
-that a release supports.
+Two exceptions are needed and recorded under Complexity Tracking. The second one was found during
+implementation. Checked against constitution 1.1.0, which requires tests on every platform that a
+release supports.
 
 ### Resource estimates (Principle I)
 
 | Resource | Short command | 1 GB of output |
 |----------|---------------|----------------|
 | Disk writes | A few 16 KiB pages in 2 commits | 65 MiB, written twice (log, then file) |
-| Disk waiting | No sync per run; one when the log is merged | Up to about 25 ms for the slowest commit measured |
-| Memory | About 25 MiB at most: 8 queue, 2 last parts, 8 SQLite, the rest code and stacks | The same |
-| CPU | 1.5 ms in total (measured) | About 5% over `cat` for forwarding, plus about 75 ms for storing |
+| Disk waiting | No sync per run; two when a log of 4 to 8 MiB is merged | None, except when the log has reached 256 MiB (R7) |
+| Memory | About 25 MiB at most: 8 queue, 2 last parts, 8 SQLite, the rest code and stacks (measured: 16 MiB) | The same |
+| CPU | 1.4 ms in total (measured) | About the same as `cat` for forwarding, plus about 60 ms for storing |
 
 ## Project Structure
 
@@ -99,6 +100,7 @@ src/
 ├── queue.rs             # Fixed-size queue to the storage thread
 ├── recorder.rs          # Storage thread: segments, commits, checkpoints, giving up
 ├── store.rs             # Creating, checking, writing and pruning the store
+├── store.sql            # Copy of contracts/store.sql that is built in; a test compares them
 ├── outcome.rs           # How the command ended, and how the tool ends
 ├── report.rs            # Messages on stderr
 └── platform/            # The only place with unsafe code
@@ -109,6 +111,7 @@ src/
     ├── terminal.rs      # Pseudo-terminals, window size, modes, keys
     ├── wait.rs          # Waiting for events with poll
     ├── database.rs      # Thin SQLite binding
+    ├── files.rs         # Creating, linking and syncing files and directories
     ├── locks.rs         # Run locks
     └── linux.rs         # Everything that differs by system; macos.rs joins it later
 tests/
@@ -120,7 +123,7 @@ tests/
 ├── store_contract.rs    # User Story 4 and store.sql
 ├── limits.rs            # Each limit just below, at and just above its value
 ├── performance.rs       # SC-002 to SC-005 and SC-009; run on request
-└── style.rs             # Function length, line length, assertion density
+└── style.rs             # Function and line length, assertion density, split conditions
 ```
 
 **Structure Decision**: One package with a library and a small binary, so that tests can use the
@@ -144,7 +147,8 @@ database binding without `unsafe` code of their own.
 Each pass handles, in this order: signals, state of the command, one read of at most 64 KiB per
 stream, writes to ready sinks, handing data to the queue, terminal modes and keys, timers. A stream
 is read again only when its previous chunk has been forwarded and queued. This one rule gives
-backpressure without further buffers.
+backpressure without further buffers. While output is flowing, up to 8 passes follow each other
+without waiting for events in between, which halves the number of system calls.
 
 ### Waiting for storage
 
@@ -180,3 +184,4 @@ Tests build with it; release builds do not contain it.
 | Violation | Why Needed | Simpler Alternative Rejected Because |
 |-----------|------------|--------------------------------------|
 | The storage thread's loop has no fixed number of passes, but Principle II allows this only for the main loop | It takes data from the queue for as long as the command runs, and a command has no time limit. Each pass is bounded: at most 1 MiB, one commit and one second of waiting for data | Storage work in the main loop: a stuck disk would stop forwarding. A new thread for each batch: allocates memory after startup, against Principle III |
+| Some limits are not tested just below, at and just above their value, as the quality gates ask: 1 MiB of leftover output, the 50 ms terminal check, 8 passes without waiting, 64 signals per pass, pauses of at most 1 s, 1 MiB steps when shrinking, and the space set aside in the store | They depend on when the system delivers events, so a test cannot reach the exact value reliably. Tests check their effect instead: the tool ends although output goes on, changes arrive, and the store stays within its limit | Replacing the system's clock, pipes and scheduler in tests: more test code than tool code, and it would test the replacement |

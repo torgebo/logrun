@@ -22,6 +22,7 @@
 - Q: When a command prints a huge amount of output very quickly, how much longer may it take with the tool than without it? → A: At most 25% or 150 milliseconds longer, whichever is greater.
 - Q: How will the tool be tested on macOS before it is released? → A: The first release supports Linux only. macOS is added and tested in a later release.
 - Q: What should the command be called? → A: `logrun`.
+- Q: Should output be held back when storage hangs, so that never more than one second of it is lost if the tool is killed? → A: No. Output goes on until 8 MiB are waiting to be saved, and the promise of one second applies while storage keeps up.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -136,7 +137,7 @@ A developer wants to know why something failed yesterday. They open the store wi
 - **FR-012**: The tool MUST create one record per run, including runs where the command could not be started. The only exceptions are storage failures (FR-021, FR-022) and runs whose output cannot be captured at all.
 - **FR-013**: Each record MUST contain the command name as given to the tool, the full path of the program that ran, every argument, the working directory, start time, duration, and outcome (exit code, or signal name and number, or reason for not starting).
 - **FR-014**: Each record MUST contain the bytes of stdout and stderr, kept apart and unaltered, with the order and time at which they arrived. Documentation MUST state that the order between the two streams is approximate.
-- **FR-015**: Unless storage fails (FR-021, FR-022), the record MUST exist by the time the command's first output is forwarded, and it MUST be updated during the run. If the tool is killed, at most the last second of forwarded output may be missing from what FR-016 requires it to keep.
+- **FR-015**: Unless storage fails (FR-021, FR-022), the record MUST exist by the time the command's first output is forwarded, and it MUST be updated during the run. If the tool is killed while storage keeps up, at most the last second of forwarded output may be missing from what FR-016 requires it to keep. If storage hangs at that moment, up to 8 MiB of forwarded output may be missing.
 - **FR-016**: For each stream the tool MUST store its first part (64 MiB) and, if the stream is longer, also its last part (1 MiB). Both sizes are adjustable. It MUST keep forwarding everything, record the full size of the stream and the size of any gap, and mark a stream with a gap as cut. By default, a stream of up to 65 MiB therefore has no gap and counts as complete.
 - **FR-017**: Each record MUST show whether the run is unfinished, complete, cut because its output was too long, or incomplete because of a storage problem. An incomplete record MUST NOT appear complete.
 
@@ -172,7 +173,7 @@ A developer wants to know why something failed yesterday. They open the store wi
 - **SC-004**: The tool adds less than 25 milliseconds (median) to a short command, and a command that prints 1 GB takes at most 25% or 150 milliseconds longer, whichever is greater, than when its output passes through a plain pipe.
 - **SC-005**: Memory use stays below 64 MiB while a command prints 10 GB.
 - **SC-006**: With the store unwritable, full, locked or corrupted, 100% of test runs return the command's own output and outcome, show a single warning, and take at most 5 seconds longer than usual.
-- **SC-007**: After the tool is forcibly killed, the store opens normally and holds all output forwarded more than one second before the kill (apart from any gap allowed by FR-016), in 50 out of 50 trials.
+- **SC-007**: After the tool is forcibly killed while storage keeps up, the store opens normally and holds all output forwarded more than one second before the kill (apart from any gap allowed by FR-016), in 50 out of 50 trials.
 - **SC-008**: A developer who has not used the tool before can find a given failed run and read its output in under 2 minutes, using only the documentation and a standard database client.
 - **SC-009**: With the store limit set to 1 GiB, after 5 GiB of finished runs has been recorded the store takes at most 1 GiB on disk, and only the oldest runs are missing.
 

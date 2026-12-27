@@ -1,0 +1,206 @@
+# logrun
+
+`logrun` runs a command and records its output, exit code and timing in a local SQLite database.
+The command behaves as if `logrun` were not there: same output on stdout and stderr, same exit
+code or signal, colours and pagers at a terminal, Ctrl-C and Ctrl-Z.
+
+```sh
+logrun make test
+```
+
+It runs on Linux (x86_64 and aarch64). macOS is planned for a later release.
+
+> **Secrets:** Arguments and output are stored as they are, including passwords and tokens in
+> them. Only your user can read the store. Standard input and environment variables are not
+> recorded.
+
+## Install
+
+You need a C compiler and Rust. The right version of Rust is installed automatically if you use
+`rustup`.
+
+```sh
+cargo install --path .
+```
+
+To look at records you need a SQLite client, for example `sqlite3` version 3.38 or newer.
+
+## Use
+
+```text
+logrun [--] <command> [argument...]
+logrun --help
+logrun --version
+```
+
+Only the first argument can be an option of `logrun`. Everything from the command name onward goes
+to the command. Use `--` if its name starts with a dash.
+
+The command must be a program. Shell built-ins, functions, aliases and pipelines need a shell:
+
+```sh
+logrun sh -c 'cd build && make | tee make.log'
+```
+
+### Exit status
+
+| Status | Meaning |
+|--------|---------|
+| the command's own | The command ran. If a signal killed it, `logrun` ends by the same signal. |
+| 125 | Wrong usage or an invalid setting. Nothing was started or recorded. |
+| 126 | The command was found but could not be executed. |
+| 127 | The command was not found. |
+
+If the store cannot be used, the command still runs. You then see one line on stderr that starts
+with `logrun: warning:`.
+
+## Look up runs
+
+The records are in `~/.local/share/logrun/logrun.db`, or in `$XDG_DATA_HOME/logrun/logrun.db` if
+that variable is set:
+
+```sh
+sqlite3 ~/.local/share/logrun/logrun.db
+```
+
+**Failed runs** of `make` in the last day:
+
+```sql
+SELECT run_id, datetime(started_at_us / 1000000, 'unixepoch', 'localtime') AS started,
+       duration_us / 1000 AS duration_ms, outcome, exit_code, signal_name
+FROM runs
+WHERE command = 'make' AND started_at_us > (unixepoch() - 86400) * 1000000
+  AND (outcome <> 'exited' OR exit_code <> 0)
+ORDER BY run_id DESC;
+```
+
+**The stdout** of run 42 (use `stream = 2` for stderr):
+
+```sql
+SELECT CAST(group_concat(CAST(bytes AS TEXT), '') AS BLOB) AS output
+FROM (SELECT bytes FROM run_output WHERE run_id = 42 AND stream = 1 ORDER BY offset_bytes);
+```
+
+To save it to a file with `sqlite3`, put `writefile('stdout.bin', ...)` around the `CAST(... AS
+BLOB)`.
+
+**The arguments** of run 42:
+
+```sql
+SELECT position, value FROM run_arguments WHERE run_id = 42 ORDER BY position;
+```
+
+### What a record says
+
+| Column of `runs` | Meaning |
+|------------------|---------|
+| `command`, `program_path`, `working_directory` | The name you typed, the program that ran, and where. |
+| `started_at_us`, `duration_us` | Start in microseconds since 1970 (UTC), and how long the command ran. |
+| `outcome` | `exited` with `exit_code`, `killed` with `signal_number` and `signal_name`, or `not_started` with `start_error`. |
+| `recording` | `complete`: everything is stored. `cut`: the output was too long, and its middle is missing. `incomplete`: storage failed or was too slow. `unfinished`: still running, or `logrun` was killed. |
+| `stdout_size_bytes`, `stdout_gap_bytes` | Everything the command wrote, and how much of it is missing in the middle. The same for stderr. |
+
+`run_output` holds the output in pieces of up to 64 KiB. `arrival_order` shows the order across
+both streams, which is exact within a stream and approximate between the two. The full layout is
+in [store.sql](specs/001-command-capture/contracts/store.sql).
+
+### Delete runs
+
+Old runs are deleted automatically (see [Limits](#limits)). To delete run 42 yourself:
+
+```sql
+BEGIN;
+DELETE FROM run_output WHERE run_id = 42;
+DELETE FROM run_arguments WHERE run_id = 42;
+DELETE FROM runs WHERE run_id = 42;
+COMMIT;
+```
+
+New runs use the space again. To make the file smaller, run `PRAGMA incremental_vacuum;`. Deleted
+output can remain in the file until something else is written there. To get rid of everything,
+delete the folder of the store while no `logrun` is running.
+
+## Settings
+
+Settings are environment variables. The command inherits them.
+
+| Variable | Default | Allowed | Meaning |
+|----------|---------|---------|---------|
+| `LOGRUN_STORE_PATH` | see above | absolute path | Database file. |
+| `LOGRUN_STORE_SIZE_MIB_MAX` | 10240 | 0, or at least 2 × (first + last part) + 64 | Size limit of the store, including its write-ahead log. 0 turns it off. |
+| `LOGRUN_HEAD_SIZE_MIB_MAX` | 64 | 0 to 1024 | First part kept of each stream. |
+| `LOGRUN_TAIL_SIZE_MIB_MAX` | 1 | 0 to 16 | Last part kept of each stream. |
+| `LOGRUN_STORAGE_WAIT_MS_MAX` | 5000 | 10 to 60000 | Total time one run may wait for storage. |
+| `LOGRUN_OUTPUT_WAIT_MS_MAX` | not set: no limit | 0 to 86400000 | Time to keep forwarding after the command exits while others hold its output open. |
+
+## Limits
+
+- Of each stream, the first 64 MiB and the last 1 MiB are stored. Everything is forwarded.
+- The store takes at most 10 GiB. The oldest finished runs are deleted to make room.
+- A run waits at most 5 seconds in total for storage. After that, its output is no longer
+  recorded.
+
+These three can be changed with the settings above. The following are fixed:
+
+| Limit | Value | When reached |
+|-------|-------|--------------|
+| Data waiting for storage | 8 MiB or 4,096 pieces of output | The command waits, within `LOGRUN_STORAGE_WAIT_MS_MAX`. |
+| Piece of output that is stored as one segment | 64 KiB, or what arrives within 10 ms | A new segment starts. |
+| Segments with exact timing | 8,192 per run | Later output is collected into 64 KiB segments, so times are coarser. It is saved just as often. |
+| Unsaved output | 1 MiB, 2,048 pieces or 250 ms | It is committed. |
+| Unsaved last part | 500 ms | Its changed blocks are saved. |
+| Database memory | 8 MiB, of which 2 MiB cache | Treated as a storage failure. |
+| Waiting for another program's lock | 60 seconds | Treated as a storage failure. If the command has to wait too, `LOGRUN_STORAGE_WAIT_MS_MAX` ends it earlier. |
+| Attempts to mark a run incomplete | 10, with pauses doubling from 1 second (8.5 minutes in total) | The record stays `unfinished`. |
+| Write-ahead log | 4 MiB | It is merged into the database file: during a pause, once the run has lasted 10 ms per MiB of the log, or at the end of a run if the log is up to 8 MiB. |
+| Write-ahead log that never met a pause | 256 MiB | It is merged at the end of the run, which can take seconds on a busy disk. |
+| Room set aside within the store's size limit | 1/8 of it for the log, at most 256 MiB, and 1/8 for new output, at most 160 MiB | The oldest finished runs are deleted. |
+| Runs deleted, or skipped because they are in progress, after one run | 10,000 each | The next run continues. |
+| Output still accepted when the wait for background processes ends | 1 MiB per stream | The rest is neither forwarded nor recorded. |
+| Check for changed terminal modes and window size | Every 50 ms, only at a terminal | Changes are copied. The command is told about a new size once it has not changed for that long. |
+| Keys passed to a program that reads them from its stderr terminal | 1 KiB at a time, after 20 ms | The rest follows. The program gets the first chance to read them from stdin. |
+| Write to a terminal that cannot be opened a second time | 256 bytes | The rest follows once the terminal is ready. |
+| Message on stderr | 1 KiB, waiting at most 1 second | It is cut, or dropped if stderr stays blocked. |
+| Interrupted or briefly failing system call | 100 attempts | Treated as a failure of that call. |
+
+### Known limits
+
+- With `2>&1` or at a terminal, the order between stdout and stderr can differ slightly from a
+  direct run.
+- A signal sent to the whole process group by another process can reach the command twice.
+- If SIGCHLD is ignored when the tool starts, the command finds it at its default setting instead.
+- If a background process keeps the command's output open, the tool waits for it, as a pipe would.
+  Set `LOGRUN_OUTPUT_WAIT_MS_MAX` or send a signal to end that. A second signal also stops waiting
+  for a reader that has stopped reading.
+- Keys typed before a full-screen program ends can go to that program instead of the next one.
+- A program that turns off the output processing of its terminal does not turn it off in the real
+  terminal, which still moves to the start of the line at each line feed.
+- Output written straight to `/dev/tty` is not captured.
+- If the tool is killed or stopped with SIGKILL or SIGSTOP, it cannot pass that on. After SIGKILL
+  the record stays `unfinished`.
+- If the disk hangs for a moment, output goes on until 8 MiB are waiting to be saved. If the tool is
+  killed with SIGKILL just then, more than the last second of output is missing from the record.
+- A record also stays `unfinished` if storage failed and could not be reached again before the end
+  of the tool.
+- The first output of the very first run waits until the new store is safely on disk, which took up
+  to 45 ms on an SSD.
+- When several commands in a row print a lot without a pause in between, the end of one of them
+  can take a few seconds longer, because the log has to be merged.
+- Copying `logrun.db` while its `-wal` file exists loses the newest records. Copy both, or use the
+  `.backup` command of `sqlite3`.
+- Durations do not include time while the computer sleeps.
+
+## Develop
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test --features fault_injection
+cargo test --release --test performance -- --ignored --test-threads=1 --nocapture
+```
+
+The last one takes about a minute and up to 3 GB of disk space. The feature `fault_injection`
+lets tests make system and database calls fail. It must not be part of a release build.
+
+The design is described in [specs/001-command-capture](specs/001-command-capture/plan.md), and the
+rules for the code in the [constitution](.specify/memory/constitution.md).

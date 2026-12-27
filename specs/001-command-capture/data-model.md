@@ -59,15 +59,19 @@ If a run has a gap and a storage failure, it is `incomplete`. A run never return
 2. **During the run**: segments are committed after 1 MiB or 250 ms, whichever comes first. A segment
    that is still being filled is saved too, and replaced as it grows.
 3. **Once a stream passes its first part**: its last part is kept in memory, and changed blocks are
-   saved once per second, replacing older ones.
+   saved twice per second, replacing older ones.
 4. **At the end**: remaining segments, sizes, outcome and final state are committed together.
-5. **Afterwards**: the oldest finished runs are deleted if the store is over its limit.
+5. **Afterwards**: the oldest finished runs are deleted if the store has no room left for more.
 
 ## Deleting
 
-- The size of the store is the database file plus its write-ahead log.
+- The size of the store is that of the database file and the files next to it with the endings
+  `-wal`, `-shm` and `-lock`.
+- Within the size limit, 1/8 (at most 256 MiB) is set aside for the log and 1/8 (at most 160 MiB) for
+  the output of the next run. Runs are deleted as soon as output takes up more than the rest.
+- Space of deleted runs is used again. The file only shrinks if it has become too large.
 - The tool deletes whole runs in order of `run_id`: output, then arguments, then the run.
-- A run is in progress if byte `run_id` of the lock file is locked. The lock is taken before the
+- A run is in progress if byte `run_id` of the `-lock` file is locked. The lock is taken before the
   record is committed. Such runs are never deleted.
 - `run_id` values are never reused.
 

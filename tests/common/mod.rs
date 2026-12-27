@@ -1,0 +1,508 @@
+//! What the integration tests share: a private store, runs with and without the tool, and a user
+//! at a terminal. System calls go through the platform layer, so no test needs `unsafe`.
+
+// Each test file is a program of its own and uses only a part of this one.
+#![allow(dead_code)]
+
+use logrun::platform::command::send_signal;
+use logrun::platform::database::{Access, Database, Monitor, Patience, Row, Value};
+use logrun::platform::descriptors::{ReadOutcome, read, write};
+use logrun::platform::terminal::{Modes, PseudoTerminal, WindowSize};
+use logrun::platform::wait::{Interest, readiness_within};
+use std::ffi::{CString, OsStr};
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+/// The program under test, built with the same features as the tests.
+pub const LOGRUN: &str = env!("CARGO_BIN_EXE_logrun");
+
+/// No test may take longer than this, whatever goes wrong.
+pub const TIME_MAX: Duration = Duration::from_secs(12);
+
+/// A folder of its own for each test, with a store in it.
+pub struct Place {
+    pub directory: PathBuf,
+}
+
+impl Place {
+    pub fn new(name: &str) -> Self {
+        Self::within(Path::new(env!("CARGO_TARGET_TMPDIR")), name)
+    }
+
+    /// A folder in memory, if the system has one, for tests that a busy disk would distort.
+    pub fn in_memory(name: &str) -> Self {
+        let memory = Path::new("/dev/shm");
+        if memory.is_dir() {
+            Self::within(memory, &format!("logrun-{name}"))
+        } else {
+            Self::new(name)
+        }
+    }
+
+    fn within(parent: &Path, name: &str) -> Self {
+        let directory = parent.join(format!("{name}-{}", std::process::id()));
+        std::fs::create_dir(&directory).unwrap();
+        Self { directory }
+    }
+
+    pub fn store_path(&self) -> PathBuf {
+        self.directory.join("store/logrun.db")
+    }
+
+    /// A command that cannot reach the user's own store, even if a test forgets a setting.
+    pub fn command(&self, program: impl AsRef<OsStr>) -> Command {
+        let mut command = Command::new(program);
+        for (name, _) in std::env::vars_os() {
+            if name.as_bytes().starts_with(b"LOGRUN_") {
+                command.env_remove(name);
+            }
+        }
+        command
+            .env("HOME", &self.directory)
+            .env("XDG_DATA_HOME", self.directory.join("data"))
+            .env("LOGRUN_STORE_PATH", self.store_path())
+            .env("LC_ALL", "C.UTF-8")
+            .env("TERM", "xterm")
+            .current_dir(&self.directory)
+            .stdin(Stdio::null());
+        command
+    }
+
+    /// The tool with the given arguments.
+    pub fn logrun<Argument: AsRef<OsStr>>(&self, arguments: &[Argument]) -> Command {
+        let mut command = self.command(LOGRUN);
+        command.args(arguments);
+        command
+    }
+
+    pub fn database(&self, access: Access) -> Database {
+        let path = CString::new(self.store_path().into_os_string().into_encoded_bytes()).unwrap();
+        let monitor = Box::leak(Box::new(Monitor::new(&Patience)));
+        Database::open(&path, access, monitor).unwrap()
+    }
+
+    /// Changes the store with a statement of the test.
+    pub fn execute(&self, statement: &str) {
+        let statement = CString::new(statement).unwrap();
+        self.database(Access::ReadAndWrite).execute(&statement).unwrap();
+    }
+
+    /// Returns the rows of a query as text and numbers.
+    pub fn query(&self, query: &str, values: &[Value<'_>]) -> Vec<Vec<Field>> {
+        // The memory limit of the database applies to a whole process, here to all tests of a file.
+        static READING: Mutex<()> = Mutex::new(());
+        let _reading = READING.lock().unwrap_or_else(PoisonError::into_inner);
+        let database = self.database(Access::Read);
+        let query = CString::new(query).unwrap();
+        let mut rows = Vec::new();
+        let mut statement = database.prepare(&query).unwrap();
+        let columns = statement.columns();
+        let read_row = |row: &Row<'_>| {
+            rows.push((0..columns).map(|column| Field::of(row, column)).collect());
+        };
+        statement.query(values, 1_000_000, read_row).unwrap();
+        rows
+    }
+
+    /// Returns a single number.
+    pub fn number(&self, query: &str) -> i64 {
+        self.query(query, &[])[0][0].number()
+    }
+
+    /// All records, oldest first.
+    pub fn records(&self) -> Vec<Record> {
+        let fields = "run_id, command, program_path, working_directory, started_at_us,
+            duration_us, recording, outcome, exit_code, signal_number, signal_name, start_error,
+            stdout_size_bytes, stdout_gap_bytes, stderr_size_bytes, stderr_gap_bytes";
+        let rows = self.query(&format!("SELECT {fields} FROM runs ORDER BY run_id"), &[]);
+        rows.into_iter().map(|row| Record::new(self, &row)).collect()
+    }
+
+    /// The only record.
+    pub fn record(&self) -> Record {
+        let mut records = self.records();
+        assert_eq!(records.len(), 1, "{records:?}");
+        records.remove(0)
+    }
+
+    /// Stored output of a stream as rows of position and bytes.
+    pub fn segments(&self, run_id: i64, stream: i64) -> Vec<Segment> {
+        let query = "SELECT offset_bytes, arrival_order, arrived_us, bytes FROM run_output
+            WHERE run_id = ? AND stream = ? ORDER BY offset_bytes";
+        let rows = self.query(query, &[Value::Integer(run_id), Value::Integer(stream)]);
+        rows.into_iter()
+            .map(|row| Segment {
+                offset: row[0].number(),
+                order: row[1].number(),
+                arrived_us: row[2].number(),
+                bytes: row[3].bytes().to_vec(),
+            })
+            .collect()
+    }
+
+    pub fn output(&self, run_id: i64, stream: i64) -> Vec<u8> {
+        let segments = self.segments(run_id, stream);
+        segments.into_iter().flat_map(|segment| segment.bytes).collect()
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        // After a failure, the store helps to find the reason.
+        if !std::thread::panicking() {
+            std::fs::remove_dir_all(&self.directory).unwrap();
+        }
+    }
+}
+
+/// A value from the store.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Field {
+    Null,
+    Number(i64),
+    Text(String),
+    Blob(Vec<u8>),
+}
+
+impl Field {
+    fn of(row: &Row<'_>, column: u32) -> Self {
+        if row.is_integer(column) {
+            return Self::Number(row.integer(column).unwrap());
+        }
+        match row.bytes(column) {
+            None => Self::Null,
+            Some(bytes) if row.is_text(column) => {
+                Self::Text(String::from_utf8(bytes.to_vec()).unwrap())
+            }
+            Some(bytes) => Self::Blob(bytes.to_vec()),
+        }
+    }
+
+    pub fn number(&self) -> i64 {
+        match self {
+            Self::Number(number) => *number,
+            other => panic!("{other:?} is no number"),
+        }
+    }
+
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Text(text) => text,
+            other => panic!("{other:?} is no text"),
+        }
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Blob(bytes) => bytes,
+            other => panic!("{other:?} is no BLOB"),
+        }
+    }
+
+    pub fn is_null(&self) -> bool {
+        *self == Self::Null
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Segment {
+    pub offset: i64,
+    pub order: i64,
+    pub arrived_us: i64,
+    pub bytes: Vec<u8>,
+}
+
+/// One row of `runs`, with the arguments. `sizes` and `gaps` belong to stdout and stderr.
+#[derive(Clone, Debug)]
+pub struct Record {
+    pub run_id: i64,
+    pub command: Field,
+    pub arguments: Vec<Field>,
+    pub program_path: Field,
+    pub working_directory: Field,
+    pub started_at_us: i64,
+    pub duration_us: Field,
+    pub recording: String,
+    pub outcome: Field,
+    pub exit_code: Field,
+    pub signal_number: Field,
+    pub signal_name: Field,
+    pub start_error: Field,
+    pub sizes: [i64; 2],
+    pub gaps: [i64; 2],
+}
+
+impl Record {
+    fn new(place: &Place, row: &[Field]) -> Self {
+        let run_id = row[0].number();
+        let query = "SELECT value FROM run_arguments WHERE run_id = ? ORDER BY position";
+        let arguments = place.query(query, &[Value::Integer(run_id)]);
+        Self {
+            run_id,
+            command: row[1].clone(),
+            arguments: arguments.into_iter().map(|mut row| row.remove(0)).collect(),
+            program_path: row[2].clone(),
+            working_directory: row[3].clone(),
+            started_at_us: row[4].number(),
+            duration_us: row[5].clone(),
+            recording: row[6].text().to_owned(),
+            outcome: row[7].clone(),
+            exit_code: row[8].clone(),
+            signal_number: row[9].clone(),
+            signal_name: row[10].clone(),
+            start_error: row[11].clone(),
+            sizes: [row[12].number(), row[14].number()],
+            gaps: [row[13].number(), row[15].number()],
+        }
+    }
+
+    pub fn assert_exited(&self, code: i64) {
+        assert_eq!(self.recording, "complete", "{self:?}");
+        assert_eq!(self.outcome, Field::Text("exited".to_owned()), "{self:?}");
+        assert_eq!(self.exit_code, Field::Number(code), "{self:?}");
+        assert!(self.signal_number.is_null(), "{self:?}");
+    }
+
+    pub fn assert_killed(&self, signal: i64, name: &str) {
+        assert_eq!(self.recording, "complete", "{self:?}");
+        assert_eq!(self.outcome, Field::Text("killed".to_owned()), "{self:?}");
+        assert_eq!(self.signal_number, Field::Number(signal), "{self:?}");
+        assert_eq!(self.signal_name, Field::Text(name.to_owned()), "{self:?}");
+        assert!(self.exit_code.is_null(), "{self:?}");
+    }
+}
+
+/// Runs a command to its end and collects its output. Fails if it takes too long.
+pub fn run(command: &mut Command) -> Output {
+    run_with_input(command, None)
+}
+
+pub fn run_with_input(command: &mut Command, input: Option<&[u8]>) -> Output {
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    if input.is_some() {
+        command.stdin(Stdio::piped());
+    }
+    let mut child = command.spawn().unwrap();
+    let process = child.id().cast_signed();
+    let stdin = child.stdin.take();
+    let (sender, receiver) = std::sync::mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            if let (Some(mut stdin), Some(input)) = (stdin, input) {
+                // A command need not read all of its input.
+                let _ = std::io::Write::write_all(&mut stdin, input);
+            }
+        });
+        let watcher = scope.spawn(move || {
+            let is_late = receiver.recv_timeout(TIME_MAX).is_err();
+            if is_late {
+                send_signal(process, libc::SIGKILL).unwrap();
+            }
+            is_late
+        });
+        let output = child.wait_with_output().unwrap();
+        // Fails if the watcher has given up already.
+        let _ = sender.send(());
+        assert!(!watcher.join().unwrap(), "takes too long: {output:?}");
+        output
+    })
+}
+
+/// Waits for a process without reading its output.
+pub fn wait(child: &mut Child) -> ExitStatus {
+    let mut status = None;
+    wait_until("the end of the process", || {
+        status = child.try_wait().unwrap();
+        status.is_some()
+    });
+    status.unwrap()
+}
+
+/// Waits until something happens elsewhere.
+pub fn wait_until(what: &str, mut is_true: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !is_true() {
+        assert!(start.elapsed() < TIME_MAX, "waited too long for {what}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// Whether a process exists.
+pub fn exists(process: i32) -> bool {
+    Path::new(&format!("/proc/{process}")).exists()
+}
+
+pub fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// Everything one can see of a process that has ended.
+#[derive(Debug, Eq, PartialEq)]
+pub struct Ending {
+    pub status: ExitStatus,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+impl From<Output> for Ending {
+    fn from(output: Output) -> Self {
+        Self { status: output.status, stdout: output.stdout, stderr: output.stderr }
+    }
+}
+
+/// A user at a terminal who has started one command.
+pub struct User {
+    /// `None` once the user has closed the window.
+    terminal: Option<PseudoTerminal>,
+    child: Child,
+    /// Everything that has appeared on the screen.
+    pub screen: Vec<u8>,
+}
+
+/// Streams of the command that go to the terminal. The others go nowhere.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Shown {
+    pub stdin: bool,
+    pub stdout: bool,
+    pub stderr: bool,
+}
+
+pub const ALL_SHOWN: Shown = Shown { stdin: true, stdout: true, stderr: true };
+
+impl User {
+    /// Starts a command in a new session whose controlling terminal is the user's.
+    pub fn start(place: &Place, arguments: &[&str], shown: Shown) -> Self {
+        let terminal = PseudoTerminal::create().unwrap();
+        WindowSize::new(24, 80).apply(terminal.device.number()).unwrap();
+        // The shell gives the program its streams after `setsid` has used stdin.
+        let redirections = [
+            if shown.stdin { "" } else { "</dev/null" },
+            if shown.stdout { "" } else { ">/dev/null" },
+            if shown.stderr { "" } else { "2>/dev/null" },
+        ];
+        let script = format!("exec \"$@\" {}", redirections.join(" "));
+        let mut command = place.command("setsid");
+        command.args(["-c", "sh", "-c", &script, "sh"]).args(arguments);
+        let stream = || {
+            let path = format!("/proc/self/fd/{}", terminal.device.number());
+            let mut options = std::fs::OpenOptions::new();
+            Stdio::from(options.read(true).write(true).open(path).unwrap())
+        };
+        let child = command.stdin(stream()).stdout(stream()).stderr(stream()).spawn().unwrap();
+        Self { terminal: Some(terminal), child, screen: Vec::new() }
+    }
+
+    fn terminal(&self) -> &PseudoTerminal {
+        self.terminal.as_ref().unwrap()
+    }
+
+    /// Closes the window, and waits for the end of the process that was started in it.
+    pub fn close_terminal(&mut self) -> ExitStatus {
+        self.terminal = None;
+        wait(&mut self.child)
+    }
+
+    /// Starts the tool in a shell with job control. The prompt shows the last status, as in `<0>`.
+    pub fn start_in_shell(place: &Place, command: &str) -> Self {
+        let arguments = ["bash", "--norc", "--noprofile", "-i"];
+        let mut user = Self::start(place, &arguments, ALL_SHOWN);
+        user.press(b"PS1='<$?>'\n");
+        user.wait_for("<0>");
+        user.press(format!("{LOGRUN} {command}\n").as_bytes());
+        user
+    }
+
+    pub fn process(&self) -> i32 {
+        self.child.id().cast_signed()
+    }
+
+    pub fn press(&self, keys: &[u8]) {
+        let written = write(self.terminal().controller.number(), keys).unwrap();
+        assert_eq!(written, keys.len() as u64);
+    }
+
+    pub fn resize(&self, rows: u16, columns: u16) {
+        WindowSize::new(rows, columns).apply(self.terminal().controller.number()).unwrap();
+    }
+
+    pub fn modes(&self) -> Modes {
+        Modes::of(self.terminal().device.number()).unwrap()
+    }
+
+    pub fn set_modes(&self, modes: Modes) {
+        modes.apply(self.terminal().device.number()).unwrap();
+    }
+
+    /// Reads the screen for a while. Returns whether something new has appeared.
+    pub fn look(&mut self, duration: Duration) -> bool {
+        let controller = self.terminal().controller.number();
+        let mut buffer = [0; 65536];
+        if !readiness_within(controller, Interest::Read, duration).unwrap().readable {
+            return false;
+        }
+        match read(controller, &mut buffer).unwrap() {
+            ReadOutcome::Data(length) => {
+                self.screen.extend_from_slice(&buffer[..usize::try_from(length).unwrap()]);
+                true
+            }
+            ReadOutcome::End | ReadOutcome::WouldBlock => false,
+        }
+    }
+
+    pub fn shows(&self, text: &str) -> bool {
+        self.screen.windows(text.len()).any(|window| window == text.as_bytes())
+    }
+
+    /// Reads the screen until it shows a text.
+    pub fn wait_for(&mut self, text: &str) {
+        let start = Instant::now();
+        while !self.shows(text) {
+            assert!(start.elapsed() < TIME_MAX, "no {text:?} in {:?}", self.screen_text());
+            self.look(Duration::from_millis(20));
+        }
+    }
+
+    /// Reads the screen until nothing new has appeared for a moment.
+    pub fn wait_for_calm(&mut self) {
+        let start = Instant::now();
+        while self.look(Duration::from_millis(150)) {
+            assert!(start.elapsed() < TIME_MAX, "no end in {:?}", self.screen_text());
+        }
+    }
+
+    pub fn screen_text(&self) -> String {
+        text(&self.screen)
+    }
+
+    /// Whether the command ends within the given time.
+    pub fn ends_within(&mut self, duration: Duration) -> Option<ExitStatus> {
+        let start = Instant::now();
+        while start.elapsed() < duration {
+            self.look(Duration::from_millis(5));
+            if let Some(status) = self.child.try_wait().unwrap() {
+                while self.look(Duration::ZERO) {}
+                return Some(status);
+            }
+        }
+        None
+    }
+
+    pub fn end(&mut self) -> ExitStatus {
+        let status = self.ends_within(TIME_MAX);
+        assert!(status.is_some(), "no end: {:?}", self.screen_text());
+        status.unwrap()
+    }
+}
+
+impl Drop for User {
+    fn drop(&mut self) {
+        // Only processes of this test are in the session, and most have ended already.
+        if self.child.try_wait().unwrap().is_none() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}

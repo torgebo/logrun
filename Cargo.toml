@@ -1,0 +1,37 @@
+[package]
+name = "logrun"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.101"
+description = "Runs a command unchanged and records its output, outcome and timing in SQLite"
+publish = false
+
+# The entry point replaces the usual `main`, so the test harness cannot be linked into it.
+[[bin]]
+name = "logrun"
+path = "src/main.rs"
+test = false
+
+[features]
+# Makes chosen system and database calls fail, for tests only. Never part of a release build.
+fault_injection = []
+
+[dependencies]
+libc = "=0.2.192"
+libsqlite3-sys = { version = "=0.41.0", features = ["bundled"] }
+
+[profile.release]
+panic = "abort"
+overflow-checks = true
+codegen-units = 1
+lto = "thin"
+
+[lints.rust]
+unsafe_code = "deny"
+warnings = "deny"
+
+[lints.clippy]
+disallowed_macros = "deny"
+too_many_lines = "deny"
+undocumented_unsafe_blocks = "deny"
+unwrap_used = "deny"
