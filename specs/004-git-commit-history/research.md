@@ -190,7 +190,8 @@ fast, but a mistake there damages the store. Copying the table takes even longer
 **Decision**: One setting, `LOGRUN_GIT_WAIT_MS_MAX`, default 100, from 0 to 10,000. 0 turns the lookup off.
 
 **Rationale**: It follows the names and rules of the existing settings, where 0 already turns off the size
-limit of the store. A second variable just for turning it off would allow contradictions.
+limit of the store. A second variable just for turning it off would allow contradictions. For a single run,
+there is the flag from R9.
 
 ## R8: Tests
 
@@ -207,3 +208,48 @@ limit of the store. A second variable just for turning it off would allow contra
 
 **Rationale**: The prototype has only seen Git 2.43. Its messages and options may differ in other
 versions, and only the real systems show that.
+
+## R9: A flag for a single run
+
+**Decision**: `--no-git`, only before the command name. With it, the tool treats the time limit for the
+lookup as 0 for this run, which is what the setting does as well.
+
+**Rationale**:
+
+- All options of the tool come before the command name, so the tool never has to guess whom an option is
+  meant for.
+- There is only one place that decides whether to look, and one way to record it (`lookup = 'off'`). Flag
+  and setting cannot differ.
+- The environment is not touched, so the command sees nothing of the flag. The helper process is not even
+  started, so neither Git nor a file of the repository can be involved.
+- The settings are read and checked before the flag takes effect. A mistake in a setting is therefore
+  reported in the same way with and without the flag.
+
+**Alternatives considered**:
+
+| Alternative | Why not |
+|-------------|---------|
+| Only the setting, as `LOGRUN_GIT_WAIT_MS_MAX=0 logrun make` | It works for one command too, but the command inherits it. Runs inside `make` would then have no Git information either. |
+| `--git` and `--no-git` as a pair | Turning the lookup on for one command is rare, and the setting can do it. |
+| One option for all settings, such as `--set NAME=VALUE` | Much more than was asked for, and longer to type. |
+| A value of its own in the record, to tell the flag from the setting | It would help nobody to understand the run. |
+
+## R10: Reading the command line
+
+**Decision**: The tool goes through the arguments from the front. It notes `--no-git` and goes on. Anything
+else decides at once: `--help`, `--version`, `--`, an unknown option, or the command name.
+
+**Rationale**: So far, only the first argument can be an option of the tool. The result is the same as with
+that rule after all `--no-git` in front have been removed. This is easy to explain and to test.
+
+**Tried**: A small program compared the rule so far with the planned one, over all command lines of up to 5
+arguments made from 9 words (`--no-git`, `--`, `--help`, `--version`, `-x`, `--no-git=1`, `--no-gti`, an
+empty one and `ls`):
+
+| Command lines | Number |
+|---------------|--------|
+| All | 66,430 |
+| Valid so far, and all with the same meaning as before (FR-020) | 36,904 |
+| Newly valid, and all start with `--no-git` | 4,606 |
+
+A shorter version of this comparison becomes a permanent test.

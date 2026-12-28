@@ -40,6 +40,9 @@ CREATE TABLE run_git (
 |----------|---------|---------|---------|
 | `LOGRUN_GIT_WAIT_MS_MAX` | 100 | 0 to 10000 | Time to look up the Git information before the command starts. 0 turns it off. |
 
+The flag `--no-git` turns it off for a single run, see [command-line.md](./command-line.md). The setting is
+inherited by the command, the flag is not.
+
 A value outside this range is a mistake: status 125, and nothing is started or recorded.
 
 ## Behaviour
@@ -67,7 +70,7 @@ A value outside this range is a mistake: status 125, and nothing is started or r
 - With Git older than 2.18, `modified` and `untracked` are unknown.
 - If `git` is a shell script that needs other programs, the information is unknown.
 - Many short runs in a large repository take noticeably longer, for example if a build calls `logrun` for
-  every file. `LOGRUN_GIT_WAIT_MS_MAX=0` helps.
+  every file. `LOGRUN_GIT_WAIT_MS_MAX=0` or `logrun --no-git` helps.
 - If the repository changes at the very moment of the lookup, the record shows the state shortly before or
   after that.
 

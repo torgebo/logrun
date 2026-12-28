@@ -36,3 +36,5 @@
 - Git is the subject of the request, so the spec uses its terms (commit, tracked file, submodule). The users of this feature are developers.
 - "Checked while writing this specification" in Assumptions holds measurements behind the time limit (FR-008, SC-003). They are input to planning and prescribe no solution.
 - Changed during planning, for reasons given in [research.md](../research.md): older versions can go on using the store instead of being shut out (FR-013, FR-014, SC-006, R6), external filter programs are never started, whoever has set them up (R3), and settings that only hide something do not count (R4). An edge case on signals during the lookup was added (R5).
+- The flag `--no-git` (User Story 5, FR-016 to FR-021, SC-009 to SC-012) was first specified as feature 005 and then included here at the request of the user, on 28 December 2026. All items were checked again afterwards. The name of the flag was chosen without asking, see Assumptions.
+- The command line is what users see of the tool, so its exact form belongs in the spec.

@@ -1,7 +1,8 @@
 # Quickstart: Checking the Git Information
 
 These checks show the feature working from end to end. Details are in
-[git-information.md](./contracts/git-information.md) and [data-model.md](./data-model.md).
+[git-information.md](./contracts/git-information.md), [command-line.md](./contracts/command-line.md) and
+[data-model.md](./data-model.md).
 
 ## Setup
 
@@ -49,12 +50,14 @@ other hand, creates the file. Afterwards: `rm /tmp/program /tmp/started; git con
 ```sh
 mv .git/config config.saved; mkfifo .git/config      # Git waits for this file forever.
 time logrun echo hello; last
+time logrun --no-git true; last
 rm .git/config; mv config.saved .git/config
 LOGRUN_GIT_WAIT_MS_MAX=0 logrun true; last
 ```
 
 Expected: `hello` after about 0.1 seconds without any message, and
-`incomplete|the time limit was reached|||`. With the lookup turned off: `off||||`.
+`incomplete|the time limit was reached|||`. With the flag: `off||||` after a few milliseconds. With the
+lookup turned off by the setting: also `off||||`.
 
 ### 4. Old and new versions share a store (User Story 3)
 
@@ -77,6 +80,46 @@ Follow only the README: find all runs of the current commit, and the runs of `tr
 
 Expected: the right runs in less than 2 minutes (SC-007).
 
+### 6. Leave out the information for one run (User Story 5)
+
+Again with the store and in the repository from the setup:
+
+```sh
+logrun --no-git echo hello; last
+logrun echo hello; last
+```
+
+Expected: `hello` both times, first `off||||` and then the commit with both fields.
+
+### 7. Options of the command (User Story 5)
+
+```sh
+logrun echo --no-git; last
+logrun --no-git -- echo -- --no-git; last
+logrun --no-git --version
+logrun --no-gti true; echo "status $?"
+```
+
+Expected: `--no-git` with `complete|...`, then `-- --no-git` with `off||||`, then the version. The last line
+gives a message about the unknown option `--no-gti` and `status 125`.
+
+### 8. Runs inside a run (User Story 5)
+
+```sh
+logrun --no-git logrun true
+sqlite3 "$LOGRUN_STORE_PATH" \
+  "SELECT command, lookup FROM runs JOIN run_git USING (run_id) ORDER BY run_id DESC LIMIT 2"
+```
+
+Expected: `true|complete` and `logrun|off`, in either order.
+
+### 9. Finding the flag (SC-012)
+
+Ask somebody who does not know the flag to leave out the Git information for one command, with nothing but
+`logrun --help`.
+
+Expected: they succeed within 1 minute.
+
 ## Automated checks
 
 ```sh
@@ -88,7 +131,8 @@ tests/system/run --scenario C29 --scenario C30 --scenario C31
 ```
 
 The speed test shows the additional time outside a repository (at most 1 ms), with 10,000 files (under
-25 ms in total) and when the limit is reached (at most 10 ms more than the limit).
+25 ms in total), when the limit is reached (at most 10 ms more than the limit), and with `--no-git` in a
+repository with 100,000 files (at most 1 ms).
 
 ## Ten complete runs (SC-008)
 

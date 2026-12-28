@@ -8,6 +8,8 @@
 
 **Input**: User description: "Add git commit history if cwd is situated inside a git repo. Add also a boolean field "dirty" (meaning the git repo is dirty)"
 
+**Updated**: 2026-12-28, after planning. User description: "Add a flag to logrun that disables inclusion of git info." This was first specified as a feature of its own and then included here at the request of the user.
+
 ## Clarifications
 
 ### Session 2026-12-28
@@ -85,6 +87,26 @@ A developer wants to know since when a test has been failing. With one documente
 1. **Given** runs on several commits, **When** the user asks for all runs of one commit, **Then** a single documented query returns them with start time, `modified`, `untracked` and outcome.
 2. **Given** runs of one command on several commits, **When** the user asks for runs on unchanged code only, **Then** a documented query returns only runs with `modified` and `untracked` both false, and none for which one of them is unknown.
 
+---
+
+### User Story 5 - Leave out Git information for one run (Priority: P3)
+
+A developer runs a command in a Git repository and does not want Git information in its record, for example because the repository is large and the command has to start at once. They put `--no-git` in front of the command. The run is recorded as usual, only without commit, `modified` and `untracked`. Other runs are not affected, and the command does not notice the flag.
+
+**Why this priority**: The setting that turns the lookup off (FR-008) already covers a whole session, but is awkward for a single command. The flag only makes sense once there is Git information to leave out.
+
+**Independent Test**: Run the same command in a repository with and without the flag, and compare both records. Run a command that prints its arguments, with the flag at different places, and compare what it receives.
+
+**Acceptance Scenarios**:
+
+1. **Given** a Git repository, **When** a command is run with `logrun --no-git <command>`, **Then** output and outcome are those of a direct run, and the record says that the lookup was turned off, without commit, `modified` and `untracked`.
+2. **Given** the same repository, **When** the next command is run without the flag, **Then** its record contains the Git information as usual.
+3. **Given** a repository in which the lookup takes until its time limit, **When** a command is run with the flag, **Then** it starts without that delay.
+4. **Given** a command with an option `--no-git` of its own, **When** it is run with `logrun <command> --no-git`, **Then** the command receives the option unchanged, and the record contains the Git information.
+5. **Given** a command whose name starts with a dash, **When** it is run with `logrun --no-git -- <command>`, **Then** exactly this command is run, without Git information in the record.
+6. **Given** an alias that always adds the flag, **When** the user calls it with `--help`, `--version` or the flag once more, **Then** it works as without the alias.
+7. **Given** a misspelled flag such as `--no-gti`, **When** the user enters it before a command, **Then** nothing is started or recorded, the exit status is 125, and the message names the unknown option.
+
 ### Edge Cases
 
 - **Repository without any commit**: the record says so. `modified` is true if files have been added for the first commit, and `untracked` is determined as usual.
@@ -106,6 +128,16 @@ A developer wants to know since when a test has been failing. With one documente
 - **Command that itself uses the tool**: each record holds the Git information of its own working directory and start time.
 - **Older version of the tool that uses the same store, before, during or after its preparation**: it goes on recording as usual, without Git information.
 - **Signal that ends the tool while it looks up the information**: the tool ends by that signal, as the command would have. The command is not started, and there is no record.
+
+With the flag `--no-git`:
+
+- **Outside any repository**: the record also says that the lookup was turned off, because nobody has looked.
+- **Flag without a command**: a mistake, as without the flag. Nothing is started, and the exit status is 125.
+- **Flag with a value, such as `--no-git=1`**: an unknown option.
+- **Flag together with the setting for the lookup**: the lookup is off if one of them says so. With the flag, a time limit has no effect. An invalid setting is still reported as a mistake.
+- **Command that itself uses the tool**: the flag applies only to the run for which it was given. Passing it on would change the environment of the command, which spec 001 forbids (001/FR-002). The setting is inherited and is therefore the right means for this.
+- **Program that is itself called `--no-git`**: it can be run with `logrun -- --no-git`.
+- **Older version of the tool**: it does not know the flag and refuses it with status 125, without starting the command.
 
 ## Requirements *(mandatory)*
 
@@ -136,9 +168,18 @@ A developer wants to know since when a test has been failing. With one documente
 - **FR-013**: The new version MUST prepare a store of the previous version by itself on first use, without losing or changing any record. The time for this MUST NOT depend on the number of runs in the store. If it is interrupted at any moment, the store MUST still be usable.
 - **FR-014**: Versions of the tool without this feature MUST be able to go on recording into the same store. The documentation MUST say that their records contain no Git information.
 
+**Leaving out the information for one run**
+
+- **FR-016**: The tool MUST accept the flag `--no-git` before the command name. With it, the tool MUST NOT look for a repository, MUST NOT read any of its files and MUST NOT start Git. The record MUST show that the lookup was turned off, in the same way as with the setting.
+- **FR-017**: The flag MUST apply only to the run for which it was given. It MUST NOT change the environment of the command, its output or outcome, the messages, or any other part of the record.
+- **FR-018**: Everything from the command name onward MUST reach the command unchanged, even if it looks like the flag (001/FR-001). `--` MUST end the options of the tool, also after the flag.
+- **FR-019**: `--help` and `--version` MUST also work after the flag. Giving the flag several times MUST have the same effect as giving it once. Any other argument before the command name that starts with a dash MUST be rejected as before: with status 125, a message that names it, and without starting or recording anything.
+- **FR-020**: Every command line that was valid before MUST have the same meaning as before.
+- **FR-021**: The help text and the documentation MUST describe the flag, say that it applies to one run only, and name the setting for a whole session and for commands that use the tool themselves.
+
 **Tests**
 
-- **FR-015**: The system tests of spec 002 MUST contain scenarios for this feature on every supported system. They MUST cover at least a clean repository, one with a modified file, one with an untracked file, a directory outside any repository, a computer without Git, and a store of the previous version. The rules of spec 002 apply to them.
+- **FR-015**: The system tests of spec 002 MUST contain scenarios for this feature on every supported system. They MUST cover at least a clean repository, one with a modified file, one with an untracked file, a directory outside any repository, a computer without Git, a store of the previous version, and the flag `--no-git`. The rules of spec 002 apply to them.
 
 ### Key Entities
 
@@ -150,13 +191,17 @@ A developer wants to know since when a test has been failing. With one documente
 ### Measurable Outcomes
 
 - **SC-001**: In a suite of at least 20 repository states, covering all edge cases above that concern the repository, commit, `modified` and `untracked` match what Git itself reports in 100% of the cases, or are unknown where this specification says so.
-- **SC-002**: The comparison suite of spec 001 (001/SC-001) passes completely inside a clean, a changed and a damaged repository.
+- **SC-002**: The comparison suite of spec 001 (001/SC-001) passes completely inside a clean, a changed and a damaged repository, and also with the flag `--no-git`.
 - **SC-003**: Outside a repository, a short command takes at most 1 millisecond longer (median) than with the previous version. In a repository with 10,000 tracked files, the tool still adds less than 25 milliseconds (001/SC-004). In no repository does the lookup delay the start by more than its limit plus 10 milliseconds.
 - **SC-004**: After 100 runs in a repository, all of its files are byte-for-byte unchanged, and 100 out of 100 commits made at the same time as a run succeed.
 - **SC-005**: In a repository that names a program in every setting and hook that Git would use when asked for the state, the tool starts none of them.
 - **SC-006**: After the new version has used a store with 1,000 runs of the previous version, all 1,000 records are unchanged. After a forced end during the preparation, the store is usable and complete in 50 out of 50 trials. The previous version can record into the store afterwards.
 - **SC-007**: A developer who has not used the feature before finds all runs of a given commit in under 2 minutes, using only the documentation and a standard database client.
 - **SC-008**: With this feature finished, ten complete runs of the system tests in a row on x86_64 give the same results, and every scenario passes or is an exclusion that the requester has approved. This also fulfils 002/SC-002.
+- **SC-009**: In each of at least 5 states of a repository (clean, modified, untracked, damaged, too large for the time limit), 100% of the runs with the flag have a complete record without Git information, and Git is never started.
+- **SC-010**: With the flag, a short command takes at most 1 millisecond longer (median) in a repository with 100,000 files than outside any repository.
+- **SC-011**: In a suite of at least 15 command lines with the flag, `--` and similar arguments at different places, the command receives exactly the intended arguments in 100% of the cases, or the mistake is reported.
+- **SC-012**: A user who only knows that Git information is recorded finds out within 1 minute how to leave it out for one command, using only `logrun --help`.
 
 ## Assumptions
 
@@ -166,8 +211,10 @@ A developer wants to know since when a test has been failing. With one documente
 - The commit history from the request results from the commits of successive runs.
 - The two fields replace `dirty` from the request. A repository is dirty if one of them is true, and the documentation shows how to ask for that.
 - 100 milliseconds is the default limit because a delay of that length is hardly noticed, and because it was enough for repositories with up to about 100,000 files in the measurements.
+- The flag is called `--no-git`. It is short, says what is left out, and follows the usual form of flags that turn something off. There is no one-letter form and no opposite flag. Who has turned the lookup off by the setting can turn it on for one command with the same setting.
+- "Disable inclusion" in the request for the flag means that nothing is looked up at all. Looking it up without using it would only cost time.
 - Only Git is supported, no other version control system.
-- Out of scope: earlier commits, commit messages, branch names, tags, the changes themselves, the state of the repository after the command, and commands of the tool for searching records.
+- Out of scope: earlier commits, commit messages, branch names, tags, the changes themselves, the state of the repository after the command, commands of the tool for searching records, flags for other settings, and leaving out only a part of the Git information.
 - Whether the tool asks an installed Git or reads the repository itself is decided in planning. Either way, `logrun` stays a single file that also works on computers without Git.
 - The previous version is the one described by specs 001 and 003, whose store has layout version 1.
 

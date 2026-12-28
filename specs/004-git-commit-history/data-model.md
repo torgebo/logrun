@@ -21,10 +21,12 @@ forwarded, and never changes. It is deleted together with its run.
 | Everything is known | yes | `complete` | identifier, or NULL if there is no commit yet | 0 or 1 | NULL |
 | Something is unknown | yes | `incomplete` | what is known, otherwise NULL | what is known, otherwise NULL | reason |
 | No repository | yes | `no_repository` | NULL | NULL | NULL, or a reason if there is a `.git` that Git does not recognize |
-| Lookup turned off | yes | `off` | NULL | NULL | NULL |
+| Lookup turned off, by the setting or by `--no-git` | yes | `off` | NULL | NULL | NULL |
 | Recorded by a version without this feature | no | – | – | – | – |
 
 - NULL in `modified` or `untracked` always means "unknown" and never "no".
+- The record does not tell the flag from the setting. The flag is not recorded as an argument either,
+  because `run_arguments` only holds what belongs to the command, as before.
 - `lookup` is independent of `recording` in `runs`. A record can be `complete` although its Git
   information is `incomplete`.
 
@@ -38,8 +40,9 @@ forwarded, and never changes. It is deleted together with its run.
 
 ## Life of the information
 
-1. The tool reads its settings and finds the program.
-2. The helper process looks up the information, for at most `LOGRUN_GIT_WAIT_MS_MAX`.
+1. The tool reads its arguments and settings and finds the program.
+2. The helper process looks up the information, for at most `LOGRUN_GIT_WAIT_MS_MAX`. This step is left out
+   if the lookup is turned off.
 3. The tool installs its signal handlers, connects the output and starts the command.
 4. The storage thread creates the run, its arguments and the row of `run_git` in one transaction.
 
