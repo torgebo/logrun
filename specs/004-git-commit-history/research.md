@@ -99,7 +99,7 @@ settings of a submodule. With the rule, none was started in any case.
 4. Otherwise, list the submodules (`git ls-files --stage`) and ask in each one for its state in the same
    way, including the submodules in it. This is a list that is worked through, not a recursion.
 
-**Tried**: In 44 states of a repository, the result was the same as that of plain `git status`, or unknown
+**Tried**: In 41 states of a repository, the result was the same as that of plain `git status`, or unknown
 in the 5 cases with a filter where the specification says so. Among them were: staged, renamed and
 undone changes, a merge conflict, no commit, submodules on three levels, a nested repository with and
 without `.gitmodules`, line breaks in names, and optional and required filters.

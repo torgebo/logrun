@@ -200,7 +200,7 @@ C31 allows more time in emulation, like the existing scenarios.
 
 | Requirements | Designed in | Checked by |
 |--------------|-------------|------------|
-| FR-001 to FR-003, SC-001 | R1, R2, R4 | `git.rs` with at least 44 states, C29 |
+| FR-001 to FR-003, SC-001 | R1, R2, R4 | `git.rs` with the 41 states of R4 and 10 special ones, C29 |
 | FR-004 | R5 | `git.rs`: a command that creates a commit |
 | FR-005 | [data-model.md](./data-model.md#states) | `git.rs`, `shared_store.rs` |
 | FR-006 | Messages without text | `git.rs`: searches the whole store for names, addresses and messages |
