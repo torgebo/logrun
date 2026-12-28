@@ -1,0 +1,192 @@
+[
+  {
+    "name": "debian-12",
+    "architecture": "x86_64",
+    "image": {
+      "address": "https://cloud.debian.org/images/cloud/bookworm/20261217-2695/debian-12-genericcloud-amd64-20261217-2695.qcow2",
+      "size_bytes": 348520960,
+      "sha512": "13fdbdd402156a8ba32e985c5fdf25288d6be4e0adb24a99ae3201335d0ccc960cdb484dcb9378ed7706cf56f3294bba74a4e81e2def278f3e7881abbd16d368"
+    },
+    "firmware": "bios",
+    "service_manager": "systemd",
+    "file_system": "ext4",
+    "c_library": "glibc",
+    "kernel": "6.1"
+  },
+  {
+    "name": "debian-13",
+    "architecture": "x86_64",
+    "image": {
+      "address": "https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-genericcloud-amd64-20261217-2695.qcow2",
+      "size_bytes": 341835776,
+      "sha512": "95353a3ba8480eb3560ccbb6cff82738d9d0fb066cc30fff9ce8d6978468f8cb82d5b935b8f150d3f481f33dba62be6b2236e7a79111e33569762269867a2e42"
+    },
+    "firmware": "bios",
+    "service_manager": "systemd",
+    "file_system": "ext4",
+    "c_library": "glibc",
+    "kernel": "6.12"
+  },
+  {
+    "name": "ubuntu-22.04",
+    "architecture": "x86_64",
+    "image": {
+      "address": "https://cloud-images.ubuntu.com/releases/22.04/release-20261213/ubuntu-22.04-server-cloudimg-amd64.img",
+      "size_bytes": 704048128,
+      "sha256": "3b788f8261b332ecda073aae2d3eed458b54a824479c045a4902bc4861932143"
+    },
+    "firmware": "bios",
+    "service_manager": "systemd",
+    "file_system": "ext4",
+    "c_library": "glibc",
+    "kernel": "5.15"
+  },
+  {
+    "name": "ubuntu-26.04",
+    "architecture": "x86_64",
+    "image": {
+      "address": "https://cloud-images.ubuntu.com/releases/26.04/release-20261212/ubuntu-26.04-server-cloudimg-amd64.img",
+      "size_bytes": 846237696,
+      "sha256": "3deac6366b7ab3a2f0c60e96292362ec707ea245c8a5d3cbdff02f5afaa6f1c0"
+    },
+    "firmware": "bios",
+    "service_manager": "systemd",
+    "file_system": "ext4",
+    "c_library": "glibc",
+    "kernel": "7.0",
+    "network": {
+      "version": 2,
+      "ethernets": {
+        "first": {
+          "match": {
+            "macaddress": "52:54:00:12:34:56"
+          },
+          "dhcp4": true,
+          "optional": true
+        }
+      }
+    }
+  },
+  {
+    "name": "almalinux-8",
+    "architecture": "x86_64",
+    "image": {
+      "address": "https://repo.almalinux.org/almalinux/8/cloud/x86_64/images/AlmaLinux-8-GenericCloud-8.10-20261123.x86_64.qcow2",
+      "size_bytes": 1807941632,
+      "sha256": "5c3f62b9649fd5649faaaa204c763d0ce671ba7a3012168f73a20df7a219d9c2"
+    },
+    "firmware": "bios",
+    "service_manager": "systemd",
+    "file_system": "xfs",
+    "c_library": "glibc",
+    "kernel": "4.18"
+  },
+  {
+    "name": "almalinux-10",
+    "architecture": "x86_64",
+    "image": {
+      "address": "https://repo.almalinux.org/almalinux/10/cloud/x86_64/images/AlmaLinux-10-GenericCloud-10.3-20261207.0.x86_64.qcow2",
+      "size_bytes": 520749056,
+      "sha256": "b8efabfc602bc911b9345a004906b4bcc42e8ef164f9f207076ccd3305020c78"
+    },
+    "firmware": "bios",
+    "service_manager": "systemd",
+    "file_system": "xfs",
+    "c_library": "glibc",
+    "kernel": "6.12"
+  },
+  {
+    "name": "alpine-3.22",
+    "architecture": "x86_64",
+    "image": {
+      "address": "https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/cloud/nocloud_alpine-3.22.4-x86_64-bios-cloudinit-r0.qcow2",
+      "size_bytes": 182386688,
+      "sha512": "d0ddf1faae4d44aee3ad6621f166bd414c2f99b6974fb455408612d59cbb31a5390ca259800ac0c6b60505493880ed6de8beb986f6d0883b26c8e84ce75a266c"
+    },
+    "firmware": "bios",
+    "service_manager": "openrc",
+    "file_system": "ext4",
+    "c_library": "musl",
+    "kernel": "6.12"
+  },
+  {
+    "name": "alpine-3.25",
+    "architecture": "x86_64",
+    "image": {
+      "address": "https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/cloud/alpine-3.25.0-x86_64-cloudinit-r0.qcow2",
+      "size_bytes": 160235520,
+      "sha512": "af5290eea096885627ee65ec2642cdcf5fcd7737dfc0cb6c2bf5a7a4089639ba9d49a6f07fe535f87715f5efa687403474017d75e219bb505bc0b838697d22b2"
+    },
+    "firmware": "bios",
+    "service_manager": "openrc",
+    "file_system": "ext4",
+    "c_library": "musl",
+    "kernel": "7.3"
+  },
+  {
+    "name": "fedora-45",
+    "architecture": "x86_64",
+    "image": {
+      "address": "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2",
+      "size_bytes": 606732288,
+      "sha256": "50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0"
+    },
+    "firmware": "bios",
+    "service_manager": "systemd",
+    "file_system": "btrfs",
+    "c_library": "glibc",
+    "kernel": "7.2"
+  },
+  {
+    "name": "opensuse-leap-16.1",
+    "architecture": "x86_64",
+    "image": {
+      "address": "https://download.opensuse.org/distribution/leap/16.1/appliances/Leap-16.1-Minimal-VM.x86_64-Cloud-Build4.11.qcow2",
+      "size_bytes": 342620672,
+      "sha256": "7d7de6bc5c0636fb610a71bbff65b5625ab777c8f9af1e25295c9f2c84f8779a"
+    },
+    "firmware": "bios",
+    "service_manager": "systemd",
+    "file_system": "xfs",
+    "c_library": "glibc",
+    "kernel": "6.12"
+  },
+  {
+    "name": "nixos-26.11",
+    "architecture": "x86_64",
+    "image": null,
+    "firmware": "uefi",
+    "service_manager": "systemd",
+    "file_system": "ext4",
+    "c_library": "glibc",
+    "kernel": "6.18"
+  },
+  {
+    "name": "almalinux-10",
+    "architecture": "aarch64",
+    "image": {
+      "address": "https://repo.almalinux.org/almalinux/10/cloud/aarch64/images/AlmaLinux-10-GenericCloud-10.3-20261207.0.aarch64.qcow2",
+      "size_bytes": 464650240,
+      "sha256": "9c852bb1b5cedd205e267f160fb2ecfedcd179b68df78dfda69b1d291b5c8135"
+    },
+    "firmware": "uefi",
+    "service_manager": "systemd",
+    "file_system": "xfs",
+    "c_library": "glibc",
+    "kernel": "6.12"
+  },
+  {
+    "name": "alpine-3.25",
+    "architecture": "aarch64",
+    "image": {
+      "address": "https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/cloud/alpine-3.25.0-aarch64-cloudinit-r0.qcow2",
+      "size_bytes": 206503936,
+      "sha512": "aa75553feb2d73eceb6c53ff93f2f979de4fa397bb8f169fa32d933d9120b0f182f7f019759c8417efcb2e2793120dd46da1e9efe4ba61fbf480043c4a2d55f5"
+    },
+    "firmware": "uefi",
+    "service_manager": "openrc",
+    "file_system": "ext4",
+    "c_library": "musl",
+    "kernel": "7.3"
+  }
+]

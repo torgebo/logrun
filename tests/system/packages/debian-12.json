@@ -1,0 +1,182 @@
+{
+ "programs": {
+  "podman": [
+   "conmon_2.1.6-2bds1-1_amd64.deb",
+   "containernetworking-plugins_1.1.1-2bds1-3-2bb5_amd64.deb",
+   "libyajl2_2.1.0-3-2bdeb12u2_amd64.deb",
+   "crun_1.8.1-1-2bdeb12u1_amd64.deb",
+   "libassuan0_2.5.5-5_amd64.deb",
+   "gpgconf_2.2.40-1.1-2bdeb12u2_amd64.deb",
+   "libksba8_1.6.3-2_amd64.deb",
+   "libnpth0_1.6-3_amd64.deb",
+   "dirmngr_2.2.40-1.1-2bdeb12u2_amd64.deb",
+   "gnupg-l10n_2.2.40-1.1-2bdeb12u2_all.deb",
+   "gnupg-utils_2.2.40-1.1-2bdeb12u2_amd64.deb",
+   "gpg_2.2.40-1.1-2bdeb12u2_amd64.deb",
+   "pinentry-curses_1.2.1-1_amd64.deb",
+   "gpg-agent_2.2.40-1.1-2bdeb12u2_amd64.deb",
+   "gpg-wks-client_2.2.40-1.1-2bdeb12u2_amd64.deb",
+   "gpg-wks-server_2.2.40-1.1-2bdeb12u2_amd64.deb",
+   "gpgsm_2.2.40-1.1-2bdeb12u2_amd64.deb",
+   "gnupg_2.2.40-1.1-2bdeb12u2_all.deb",
+   "golang-github-containers-image_5.23.1-4_all.deb",
+   "golang-github-containers-common_0.50.1-2bds1-4_all.deb",
+   "libgpgme11_1.18.0-3-2bdeb12u1_amd64.deb",
+   "libsubid4_4.13.1-2bdfsg1-0-2bdeb12u1_amd64.deb",
+   "podman_4.3.1-2bds1-8-2bdeb12u1-2bb3_amd64.deb"
+  ],
+  "sqlite3": [
+   "sqlite3_3.40.1-2-2bdeb12u2_amd64.deb"
+  ],
+  "tmux": [
+   "libevent-core-2.1-7_2.1.12-stable-8-2bdeb12u1_amd64.deb",
+   "tmux_3.3a-3_amd64.deb"
+  ],
+  "zsh": [
+   "zsh-common_5.9-4_all.deb",
+   "zsh_5.9-4-2bb15_amd64.deb"
+  ]
+ },
+ "files": [
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261227T222807Z/pool/main/c/conmon/conmon_2.1.6%2bds1-1_amd64.deb",
+   "size_bytes": 37932,
+   "sha256": "2d4111853199dd8c7cbcda3da04f37d9b7f3a7b08dc1cee546a1e5518de8a596"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261227T222807Z/pool/main/g/golang-github-containernetworking-plugins/containernetworking-plugins_1.1.1%2bds1-3%2bb5_amd64.deb",
+   "size_bytes": 6768984,
+   "sha256": "4cac8143474d1249b19f7b0e80b8d0daaa6dfdaa8bd514bc468d38d4a108099f"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261227T222807Z/pool/main/y/yajl/libyajl2_2.1.0-3%2bdeb12u2_amd64.deb",
+   "size_bytes": 22960,
+   "sha256": "b512a6efbe735e7c731185a1b3ea477ff306f0c3f6aa2970e85b12f01fe8063b"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261227T222807Z/pool/main/c/crun/crun_1.8.1-1%2bdeb12u1_amd64.deb",
+   "size_bytes": 289288,
+   "sha256": "34bdcf1a097ec34da2e7b77b65fa351134702af775174af22555b16421709c51"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261227T222807Z/pool/main/liba/libassuan/libassuan0_2.5.5-5_amd64.deb",
+   "size_bytes": 48464,
+   "sha256": "5912430927da16ccc831459679207fdbb9dfc5a206f2bab8d6f36d5a1ab53e25"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261227T222807Z/pool/main/g/gnupg2/gpgconf_2.2.40-1.1%2bdeb12u2_amd64.deb",
+   "size_bytes": 564852,
+   "sha256": "ce17a8b76468d3f4d6448efdeb5dab8a2613a9e0eb2c37f0987418a0d3ebd5a0"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261227T222807Z/pool/main/libk/libksba/libksba8_1.6.3-2_amd64.deb",
+   "size_bytes": 128416,
+   "sha256": "b52ffe8f80020a0df90d5fc188561010042ee8a67aae6de463d141a5fc09e1bc"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261227T222807Z/pool/main/n/npth/libnpth0_1.6-3_amd64.deb",
+   "size_bytes": 18980,
+   "sha256": "43c90d45f7cf5584108964b919d6c728680d81af5fa70c8fb367d661cef54e8c"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261227T222807Z/pool/main/g/gnupg2/dirmngr_2.2.40-1.1%2bdeb12u2_amd64.deb",
+   "size_bytes": 792544,
+   "sha256": "eabfd0d1c36729953794ad1f44536dda982b17d1177de6bd88f3e2d5b8b5de6d"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261227T222807Z/pool/main/g/gnupg2/gnupg-l10n_2.2.40-1.1%2bdeb12u2_all.deb",
+   "size_bytes": 1092644,
+   "sha256": "c985452d06cc7b3b1044cd1eb3f2acac773836d34cafb35b5a4bebae02c1caa0"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261227T222807Z/pool/main/g/gnupg2/gnupg-utils_2.2.40-1.1%2bdeb12u2_amd64.deb",
+   "size_bytes": 927232,
+   "sha256": "2debe27465da15044af798a57c7c2c4e4832c1ed3f7dfefe1f233ffbce3a7a0f"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261227T222807Z/pool/main/g/gnupg2/gpg_2.2.40-1.1%2bdeb12u2_amd64.deb",
+   "size_bytes": 949888,
+   "sha256": "5bb24757dc7206f42f419cc1309a4496d1e8ef2b1b539e095ad1c173ef6aa65d"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261227T222807Z/pool/main/p/pinentry/pinentry-curses_1.2.1-1_amd64.deb",
+   "size_bytes": 77448,
+   "sha256": "27b3d102545f597df9e6dc5c7f6590a648de09b57debd6b05ad3d1189de428d5"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261227T222807Z/pool/main/g/gnupg2/gpg-agent_2.2.40-1.1%2bdeb12u2_amd64.deb",
+   "size_bytes": 694596,
+   "sha256": "3f6b29302a0c0478358efb7e6d7b98e5a246db4287659494975423e482328caa"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261227T222807Z/pool/main/g/gnupg2/gpg-wks-client_2.2.40-1.1%2bdeb12u2_amd64.deb",
+   "size_bytes": 540932,
+   "sha256": "29f98a5680a5c59d8f7ef6d188c95c6d8f5d07be8cfd64d85a9d9ce7ee032f35"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261227T222807Z/pool/main/g/gnupg2/gpg-wks-server_2.2.40-1.1%2bdeb12u2_amd64.deb",
+   "size_bytes": 531476,
+   "sha256": "1876b0086c2cdb2847121d25c487886f262a22c0e8c04df3875d73b4fe765590"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261227T222807Z/pool/main/g/gnupg2/gpgsm_2.2.40-1.1%2bdeb12u2_amd64.deb",
+   "size_bytes": 671420,
+   "sha256": "de6c4f4b26a0534a417f7bc0f9b70ae4dc865d9e1fd83aeb698a24bffea37f8c"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261227T222807Z/pool/main/g/gnupg2/gnupg_2.2.40-1.1%2bdeb12u2_all.deb",
+   "size_bytes": 846132,
+   "sha256": "d3f860cf16da5d61875a324859045fd1f4a888ed0ddef55d7e9f977dd729a76e"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261227T222807Z/pool/main/g/golang-github-containers-image/golang-github-containers-image_5.23.1-4_all.deb",
+   "size_bytes": 31724,
+   "sha256": "2dc5697a30ae8de43221eeb7aa553d5187dbf97392d299ecb27ef51e46d159ca"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261227T222807Z/pool/main/g/golang-github-containers-common/golang-github-containers-common_0.50.1%2bds1-4_all.deb",
+   "size_bytes": 36208,
+   "sha256": "39d5c31902c4ce55bd419286946d0b291383169585f1b3509000f6bf57454181"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian-security/20261227T222807Z/pool/updates/main/g/gpgme1.0/libgpgme11_1.18.0-3%2bdeb12u1_amd64.deb",
+   "size_bytes": 299816,
+   "sha256": "a93427c0083c3b8dae9dbad875e78e0da6a8a51f7d191d4f5ad745717d1e19d3"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian-security/20261227T222807Z/pool/updates/main/s/shadow/libsubid4_4.13.1%2bdfsg1-0%2bdeb12u1_amd64.deb",
+   "size_bytes": 211484,
+   "sha256": "337ea76f9367aa8a7d89e83cd991c9315b0470bded529177b59c95e03cc48ebd"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261227T222807Z/pool/main/libp/libpod/podman_4.3.1%2bds1-8%2bdeb12u1%2bb3_amd64.deb",
+   "size_bytes": 10679784,
+   "sha256": "881ab556a1df5b911359c83a647597eb36c156a8615e754436e520a6ae0661ab"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261227T222807Z/pool/main/s/sqlite3/sqlite3_3.40.1-2%2bdeb12u2_amd64.deb",
+   "size_bytes": 353348,
+   "sha256": "58e59f7db8a88f87333c3f9896b98146fdf4dc33eda75a1f79d9100d1b819909"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian-security/20261227T222807Z/pool/updates/main/libe/libevent/libevent-core-2.1-7_2.1.12-stable-8%2bdeb12u1_amd64.deb",
+   "size_bytes": 131276,
+   "sha256": "464ace3714faa77e3a6e2beada29481a0e28a48f9db032d6fc8b6f7b6073bb01"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261227T222807Z/pool/main/t/tmux/tmux_3.3a-3_amd64.deb",
+   "size_bytes": 454536,
+   "sha256": "6bd1558face5e145d66d72c9557cbc7ff5ad66701e94dcd568e6daf081269018"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261227T222807Z/pool/main/z/zsh/zsh-common_5.9-4_all.deb",
+   "size_bytes": 4147272,
+   "sha256": "4f263aa88910f750965b1a83dcbca1355b2cf509acffe96cc2d856333909a7b5"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261227T222807Z/pool/main/z/zsh/zsh_5.9-4%2bb15_amd64.deb",
+   "size_bytes": 907512,
+   "sha256": "8362cc8bbb530d393950522dc8a9df5a860a61227d62ff669a7524056e6289a8"
+  }
+ ]
+}

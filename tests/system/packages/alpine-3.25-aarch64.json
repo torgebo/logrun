@@ -1,0 +1,292 @@
+{
+ "programs": {
+  "nano": [
+   "nano-9.4-r0.apk"
+  ],
+  "podman": [
+   "aardvark-dns-2.1.0-r0.apk",
+   "brotli-libs-1.2.1-r0.apk",
+   "catatonit-0.2.1-r0.apk",
+   "conmon-2.2.1-r0.apk",
+   "container-libs-0.70.0-r0.apk",
+   "crun-1.31-r0.apk",
+   "gdbm-1.26-r0.apk",
+   "glib-2.90.2-r0.apk",
+   "gmp-6.3.0-r4.apk",
+   "gnupg-dirmngr-2.5.22-r0.apk",
+   "gnupg-gpgconf-2.5.22-r0.apk",
+   "gnupg-keyboxd-2.5.22-r0.apk",
+   "gnutls-3.8.14-r0.apk",
+   "gpg-2.5.22-r0.apk",
+   "gpg-agent-2.5.22-r0.apk",
+   "gpgme-2.3.1-r0.apk",
+   "gpgsm-2.5.22-r0.apk",
+   "libassuan-3.0.2-r0.apk",
+   "libgcrypt-1.12.4-r0.apk",
+   "libgpg-error-1.61-r0.apk",
+   "libidn2-2.3.8-r0.apk",
+   "libintl-1.0-r0.apk",
+   "libksba-1.7.0-r0.apk",
+   "libldap-2.6.15-r0.apk",
+   "libsasl-2.1.28-r9.apk",
+   "libtasn1-4.21.0-r1.apk",
+   "libunistring-1.4.2-r0.apk",
+   "netavark-2.1.0-r1.apk",
+   "nettle-3.10.2-r0.apk",
+   "npth-1.8-r0.apk",
+   "p11-kit-0.26.2-r1.apk",
+   "passt-2026.10.02-r0.apk",
+   "pcre2-10.49-r0.apk",
+   "pinentry-1.3.2-r0.apk",
+   "podman-6.2.1-r0.apk",
+   "podman-openrc-6.2.1-r0.apk",
+   "shadow-libs-4.20.5-r0.apk",
+   "shadow-subids-4.20.5-r0.apk"
+  ],
+  "sqlite3": [
+   "sqlite-3.54.1-r1.apk"
+  ],
+  "tmux": [
+   "libevent-2.1.13-r0.apk",
+   "tmux-3.8a-r0.apk"
+  ],
+  "zsh": [
+   "kmod-zsh-completion-34.4-r0.apk",
+   "nvme-cli-zsh-completion-3.2-r0.apk",
+   "openrc-zsh-completion-0.64.3-r1.apk",
+   "zsh-5.9.2-r0.apk"
+  ]
+ },
+ "files": [
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/nano-9.4-r0.apk",
+   "size_bytes": 164451,
+   "sha256": "ef7954c101718bb633d7da8fbdca9db1a55c1def0fceec2101ef63a6214e1533"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/community/aarch64/aardvark-dns-2.1.0-r0.apk",
+   "size_bytes": 581912,
+   "sha256": "fd7a5d1a16a9ea4fb2df7161a6c0e7fca245ec404df41b273fd500c497abf805"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/brotli-libs-1.2.1-r0.apk",
+   "size_bytes": 424996,
+   "sha256": "9f485a46db3e67d0a624f0c5962af08766726cab2c88df7faa0efdfd2f619ac3"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/community/aarch64/catatonit-0.2.1-r0.apk",
+   "size_bytes": 38531,
+   "sha256": "a5d1ae833864d80fcd4ff832081712ab735bec274f4f6eb8dce3c5fe5eab6cd8"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/community/aarch64/conmon-2.2.1-r0.apk",
+   "size_bytes": 36269,
+   "sha256": "4ac5858d773550183383dc46d1c736697f2a0fec8f5ecb2fbcbe4a4c380abec6"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/community/aarch64/container-libs-0.70.0-r0.apk",
+   "size_bytes": 41926,
+   "sha256": "a8c40aa22deef7bebea4c4261e5daded1ba3e6460efc98551491f34918a7369a"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/community/aarch64/crun-1.31-r0.apk",
+   "size_bytes": 249303,
+   "sha256": "0763307a86cfb05e554802e1ac6c2373c412544806fba35f9adab2b92e1cfd2b"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/gdbm-1.26-r0.apk",
+   "size_bytes": 33830,
+   "sha256": "2c77dce55ddb6f62ad9c6e24683fa79e0658f93fce32cb7cc018fb5c8bd32b29"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/glib-2.90.2-r0.apk",
+   "size_bytes": 1988077,
+   "sha256": "d3ec88221047146884832095b62cce14815842b9b3ceb302626a182b6a2ac2e3"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/gmp-6.3.0-r4.apk",
+   "size_bytes": 221014,
+   "sha256": "f194e0b1b9626876f82190eb6157a20eb8680cb1a97b8943b10e8010dbe51a2b"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/gnupg-dirmngr-2.5.22-r0.apk",
+   "size_bytes": 308790,
+   "sha256": "ad5cba9196f96351212bfe71014a11d05758b4a91fbbb091f507331eb0d733f0"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/gnupg-gpgconf-2.5.22-r0.apk",
+   "size_bytes": 114720,
+   "sha256": "006c35fb3ce5edf1f3b8ae8f2af08772ce749c51d360f7e202abfec8d6184c8f"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/gnupg-keyboxd-2.5.22-r0.apk",
+   "size_bytes": 112618,
+   "sha256": "8f30f86eda55903d090564472a5c8de34fe504655e2f2466b353608289ea330f"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/gnutls-3.8.14-r0.apk",
+   "size_bytes": 905338,
+   "sha256": "8873e587ea28efcba3da97eff835eb0a2f2d2144e833571909ee6ae581069acb"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/gpg-2.5.22-r0.apk",
+   "size_bytes": 488115,
+   "sha256": "e1e187ca51bac3672722f7894f1b62bb92ddc3e75d6d4511af7ff5766132de58"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/gpg-agent-2.5.22-r0.apk",
+   "size_bytes": 318675,
+   "sha256": "2e088899b4091d919c3eb944d21c13249e29c9f99c5148b250516b7f194f6550"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/community/aarch64/gpgme-2.3.1-r0.apk",
+   "size_bytes": 184072,
+   "sha256": "d604cee4dffcbcf91ad5042dfe47b5480d2a059ee9e87680a819b714be21375e"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/gpgsm-2.5.22-r0.apk",
+   "size_bytes": 239372,
+   "sha256": "ff9d4e4c3b415bac8341a1f62986868f43e8e7f5fe37a8a47de6a40190932636"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/libassuan-3.0.2-r0.apk",
+   "size_bytes": 34784,
+   "sha256": "1e04c597e730231c9f810fa52b5e32df1bdc87e3dcca07678db3baaef2b2bf9b"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/libgcrypt-1.12.4-r0.apk",
+   "size_bytes": 517241,
+   "sha256": "31265957be83ced63be06ae1a4545e6a3f4b44af255bb9637de02288228967d8"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/libgpg-error-1.61-r0.apk",
+   "size_bytes": 79261,
+   "sha256": "8f8ee59b5656ba9b20c29385253adac7c503eead4e05c120f3b31af38435513a"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/libidn2-2.3.8-r0.apk",
+   "size_bytes": 105432,
+   "sha256": "8d2e2970cbfa3476dfbcd2c22f5989d558bb6964606a01fd601e13014fe39a4f"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/libintl-1.0-r0.apk",
+   "size_bytes": 41479,
+   "sha256": "2494e90c936d5902c33e938841f7211c6fcf2f1557e81e5aab633ae4cea7ebb9"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/libksba-1.7.0-r0.apk",
+   "size_bytes": 94497,
+   "sha256": "92a1a7bde1044fc46733dd42db0b521f4995ad289c2f39cb2a16e09f48dfa008"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/libldap-2.6.15-r0.apk",
+   "size_bytes": 167582,
+   "sha256": "1fb0f8d2393328d4747f15a00b22b9a514f90794fdf56be7fe6c85cd832ae796"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/libsasl-2.1.28-r9.apk",
+   "size_bytes": 77533,
+   "sha256": "8c669568c0052c7c32548cff3df407e81ea7a34dcc8f12c2633208fe5fdb797d"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/libtasn1-4.21.0-r1.apk",
+   "size_bytes": 34160,
+   "sha256": "103e00b2450990f6936dde1c362e8abe505e600428bd8d49d984d767e1ea5bb3"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/libunistring-1.4.2-r0.apk",
+   "size_bytes": 746257,
+   "sha256": "801fc51e2b6dcdbff14b2a0617598cea071473517710e2fafa6b021cb269503b"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/community/aarch64/netavark-2.1.0-r1.apk",
+   "size_bytes": 2120680,
+   "sha256": "67e982a693358529870291e68949993474b69a24a2a788626d6a68397e6d878f"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/nettle-3.10.2-r0.apk",
+   "size_bytes": 356334,
+   "sha256": "dd8c75dbcd923a288d322301aed4343673e84c7ec599d20a47445487592e6f02"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/npth-1.8-r0.apk",
+   "size_bytes": 7150,
+   "sha256": "ea2878c4a56c9ecf7817e769070e15ba2f9eaef2d0738d70822791f7653440b4"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/p11-kit-0.26.2-r1.apk",
+   "size_bytes": 361493,
+   "sha256": "0e0e79d54d72307780d24a65e85e0aa393a23e5d906351f55a39558c1c08f0a3"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/community/aarch64/passt-2026.10.02-r0.apk",
+   "size_bytes": 150072,
+   "sha256": "86ea9899fc25182a43dcc5d78d3dc9452911f86972884bc883cc3e67ee53148d"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/pcre2-10.49-r0.apk",
+   "size_bytes": 320291,
+   "sha256": "7d05ae7554ef131759c854469af8229ee9ba23ce0cd6f382f1b91a1ec1781430"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/pinentry-1.3.2-r0.apk",
+   "size_bytes": 31493,
+   "sha256": "715f7b35df6de30f9501cacf03a44831ef725f0a3d3966748e128a44e5594e2e"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/community/aarch64/podman-6.2.1-r0.apk",
+   "size_bytes": 18467673,
+   "sha256": "695cb3f63a052bf79382c93dd05e4a533ded49da929d0e0ec0e898445eff2fdd"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/community/aarch64/podman-openrc-6.2.1-r0.apk",
+   "size_bytes": 2449,
+   "sha256": "547b64c73a57a5337c4cb39e09976023b7e338314587de97fa5756af3266615b"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/community/aarch64/shadow-libs-4.20.5-r0.apk",
+   "size_bytes": 52328,
+   "sha256": "e16ff8bd23135de464cf8e57d148d7253a32cec6419c355017064b0aac874187"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/community/aarch64/shadow-subids-4.20.5-r0.apk",
+   "size_bytes": 45068,
+   "sha256": "db14165ad46ea2167f11b16e7bfb2ebda6ed81ccfd973bc7fe5d5157f16f4cf9"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/sqlite-3.54.1-r1.apk",
+   "size_bytes": 1089130,
+   "sha256": "6b897186deb17eb9be0b5a1999a6c2a411f3bd1d506d928794eb8660bd59874b"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/libevent-2.1.13-r0.apk",
+   "size_bytes": 283188,
+   "sha256": "096115c0daa9dd8cc6f38ab340576d864bd5eb53b1b13001e7e6962e2e255433"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/tmux-3.8a-r0.apk",
+   "size_bytes": 477662,
+   "sha256": "1acf83ee03c55f1f0498bea4433a4d0062ccb76542dc43b335d01aee1234cef0"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/kmod-zsh-completion-34.4-r0.apk",
+   "size_bytes": 2297,
+   "sha256": "b7403f15fc15cdbc8414e0985c678c39bd2e387c47ee3fd8cf0ad5b87b5ce9b7"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/nvme-cli-zsh-completion-3.2-r0.apk",
+   "size_bytes": 60258,
+   "sha256": "830c6f8ab4fb5618cdcaff6e9f69fd1ff15b0e122c766cea70f4d9165c80517b"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/openrc-zsh-completion-0.64.3-r1.apk",
+   "size_bytes": 3372,
+   "sha256": "5fdc473a793cd095c16bef5ac8f59b15a1c88d103f1dc3bd3dfbbd3a68b93be0"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/aarch64/zsh-5.9.2-r0.apk",
+   "size_bytes": 1716681,
+   "sha256": "a6875f9419e45ca2baa69ddfe12c5af579c7cbd5ca66a6c6b3efa3faa464f713"
+  }
+ ]
+}

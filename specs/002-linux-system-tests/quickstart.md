@@ -32,8 +32,8 @@ time podman run --rm --network none -v "$PWD:$PWD:ro" -w "$PWD" docker.io/librar
   tests/system/run --system alpine-3.25; echo "status $?"
 ```
 
-Expected: exit status 3 in less than 10 seconds, and two messages at once: Nix was not found, and there
-is no hardware support for virtual machines. Nothing is downloaded.
+Expected: exit status 3 in less than 10 seconds, and three messages at once: Nix and cargo were not
+found, and there is no hardware support for virtual machines. Nothing is downloaded.
 
 ## 3. The runner itself
 

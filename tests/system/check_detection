@@ -1,0 +1,70 @@
+#!/bin/sh
+# Checks that the system tests notice faults: builds deliberately broken versions of `logrun` and
+# expects the scenario that each patch in `broken/` names to fail because of it.
+#
+#   tests/system/check_detection [name of a patch...]
+set -eu
+cd "$(dirname "$0")/../.."
+
+work=target/system-tests/broken
+programs=target/system-tests/roots/programs/bin
+triple="$(uname -m)-unknown-linux-musl"
+status=0
+
+field() {
+    sed -n "s/^$2: //p" "$1"
+}
+
+# Prints what went wrong and remembers it for the end.
+missed() {
+    echo "MISSED   $1"
+    status=1
+}
+
+check() {
+    patch="tests/system/broken/$1.patch"
+    if [ ! -f "$patch" ]; then
+        missed "$1: there is no such patch"
+        return
+    fi
+    scenario="$(field "$patch" Scenario)"
+    system="$(field "$patch" System)"
+    requirement="$(field "$patch" Requirement)"
+
+    rm -rf "${work:?}/$1"
+    mkdir -p "$work/$1"
+    cp -R .cargo Cargo.toml Cargo.lock rust-toolchain.toml src "$work/$1/"
+    # Without tolerance: a patch that no longer fits must not break something else instead.
+    if ! "$programs/patch" -d "$work/$1" -p1 --fuzz=0 --silent <"$patch"; then
+        missed "$1: the patch does not fit the source code any more"
+        return
+    fi
+    # The other components are the same for all versions, so they are compiled only once.
+    if ! (cd "$work/$1" && CARGO_TARGET_DIR=../target CARGO_BUILD_TARGET="$triple" \
+        cargo build --release --locked --quiet); then
+        missed "$1: it cannot be built"
+        return
+    fi
+    report="$work/$1/report.txt"
+    result=0
+    mv "$work/target/$triple/release/logrun" "$work/$1/logrun"
+    tests/system/run --program "$work/$1/logrun" \
+        --scenario "$scenario" --system "$system" >"$report" 2>&1 || result=$?
+    if [ "$result" -ne 1 ] || ! grep -q "^FAILED *$scenario " "$report" ||
+        ! grep -q "^ *$requirement: " "$report"; then
+        missed "$1: $scenario did not fail because of $requirement. See $report"
+        return
+    fi
+    echo "DETECTED $1: $scenario on $system, $requirement"
+}
+
+tests/system/run --list >/dev/null # Provides the programs from Nix.
+if [ $# -eq 0 ]; then
+    for patch in tests/system/broken/*.patch; do
+        set -- "$@" "$(basename "$patch" .patch)"
+    done
+fi
+for name in "$@"; do
+    check "$name"
+done
+exit "$status"

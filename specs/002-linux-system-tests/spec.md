@@ -90,7 +90,7 @@ The documentation promises that the tool runs on ARM computers (aarch64) too. Th
 - **Old kernel lacks a function that the tool uses**: the tool must handle that as spec 001 says or do without the function. It must not fail where a direct run works. FR-018 applies.
 - **Disk never responds again**: the operating system may not let a program end while one of its writes is stuck. The tool then ends only when the disk responds again. On a very slow disk, it ends only when the save in progress is finished. The requester has accepted both as one known limit on 27 December 2026. The scenario checks that the output, the warning and the outcome are still right.
 - **Service manager signals the tool and the command at the same time**: the command may receive the stop request twice, once directly and once from the tool. This is a documented known limit. The scenario checks that the service ends as in a direct run.
-- **System has no suitable database client**: the documented queries need a client that some systems do not ship (version 3.38 or newer). This is a listed exclusion for that system, not a silent pass.
+- **System has no suitable database client**: the documented queries need a client that some systems do not ship (version 3.37 or newer). This is a listed exclusion for that system, not a silent pass.
 - **Computer without hardware support for virtual machines, or without permission to use it**: the tests say so at the start. Without this check they would run in emulation, many times slower, and appear to hang.
 - **Too little free disk space or memory on the developer's computer**: the tests say so at the start and do not fill the disk.
 - **Scenario hangs**: it is ended at its time limit and reported as failed, and the other scenarios go on.

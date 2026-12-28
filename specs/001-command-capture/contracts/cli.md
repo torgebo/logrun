@@ -93,7 +93,7 @@ that wait. The exit status stays that of the command.
 
 Limits without a visible effect: 64 signals and 8 reads per stream before the main loop looks for
 other events, 8 unread answers of the storage thread, a stack of 1 MiB for that thread, a pause of
-at most 1 second before it looks for work again, and steps of 1 MiB when the database file is made
+at most 60 seconds before it looks for work again, and steps of 1 MiB when the database file is made
 smaller.
 
 ## Known limits
@@ -106,6 +106,8 @@ smaller.
   Set `LOGRUN_OUTPUT_WAIT_MS_MAX` or send a signal to end that. A second signal also stops waiting
   for a reader that has stopped reading.
 - Keys typed before a full-screen program ends can go to that program instead of the next one.
+- The `less` of BusyBox does not react to keys if it runs as a different user than the tool, for
+  example with `logrun doas less FILE`.
 - A program that turns off the output processing of its terminal does not turn it off in the real
   terminal, which still moves to the start of the line at each line feed.
 - Output written straight to `/dev/tty` is not captured.
@@ -113,6 +115,9 @@ smaller.
   the record stays `unfinished`.
 - If the disk hangs for a moment, output goes on until 8 MiB are waiting to be saved. If the tool is
   killed with SIGKILL just then, more than the last second of output is missing from the record.
+- If the disk of the store hangs, or is so slow that saving takes longer than the 5 seconds for
+  storage, the tool ends only when the save in progress is finished. The output, the warning and the
+  exit status are right, and the output is held up for at most 5 seconds.
 - A record also stays `unfinished` if storage failed and could not be reached again before the end
   of the tool.
 - The first output of the very first run waits until the new store is safely on disk, which took up

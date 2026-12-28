@@ -58,6 +58,14 @@ impl SystemError {
         self.0
     }
 
+    /// Whether the process or the whole system has too many open files.
+    #[must_use]
+    pub const fn is_out_of_descriptors(self) -> bool {
+        assert!(self.0 < ERROR_NUMBERS_END);
+        assert!(self.0 > 0);
+        self.0 == libc::EMFILE || self.0 == libc::ENFILE
+    }
+
     #[must_use]
     pub const fn is_would_block(self) -> bool {
         assert!(self.0 < ERROR_NUMBERS_END);

@@ -46,6 +46,7 @@ shown at once.
 | `/dev/kvm` can be opened | `Your account may not use /dev/kvm. Run: sudo usermod -aG kvm "$USER", then log in again.` |
 | Free memory for one machine | `At least 2 GB of free memory are needed, and there are N.` |
 | Free disk space for what is still missing | `About N GB are needed for downloads and test systems, and there are M.` |
+| `cargo` is installed, unless `--program` is given | `cargo was not found. See "Develop" in the README.` |
 | Program file fits | `PATH is not a program for x86_64`, or `PATH was built with fault_injection` |
 
 If less than 16 GB of memory are free, fewer machines run at once, and the command says so.
@@ -70,17 +71,17 @@ One line for each finished scenario, then a summary:
 
 ```text
 program 0.1.0, sha256 3f9a…, x86_64, hardware support
-PASSED   C25 basic scenario           alpine-3.25     11 s
-FAILED   C04 disk stops responding    debian-12       31 s
+PASSED   C25 basic scenario             alpine-3.25              11 s
+FAILED   C04 disk hangs                 debian-12                31 s
          001/FR-021: a warning for a record that is not complete
          expected 1 line on stderr, actual 0
          target/system-tests/results/20261227-191500/C04-debian-12
-EXCLUDED C22 documented queries       almalinux-8     database client is older than 3.38
+EXCLUDED C22 queries of the README      almalinux-8            `failed runs` is excluded: the supplier's …
 
-              C01  C02  C03  C04 …
-debian-12      ok   ok   ok   FAILED
-almalinux-8    ok   ok   ok   ok
-296 of 297 scenarios without failure in 38 minutes
+              C01     C02     C03     C04     … C22
+debian-12     ok      ok      ok      FAILED  … ok
+almalinux-8   ok      ok      ok      ok      … excl.
+296 of 297 scenarios without failure in 21 min 13 s
 ```
 
 - Emulated results show `emulated` instead of `hardware support`, in each line too.
@@ -101,5 +102,6 @@ of what it starts, and never opens the developer's own store.
 
 | Command | Purpose |
 |---------|---------|
-| `tests/system/update_packages NAME [--arch ARCH]` | Creates the list of packages of a system again. The only command that gives a test system access to the internet |
+| `tests/system/update_packages NAME... [--arch ARCH]` | Creates the lists of packages of these systems again. The only command that gives a test system access to the internet |
+| `tests/system/run --coverage` | Creates `COVERAGE.md` again |
 | `tests/system/check_detection` | Tests the five broken versions of SC-003 |

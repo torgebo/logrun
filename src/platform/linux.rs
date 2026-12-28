@@ -18,6 +18,14 @@ pub const PROGRAM_DIRECTORIES_DEFAULT: &str = "/bin:/usr/bin";
 /// Largest write to a pipe that never blocks once the pipe is reported as writable.
 pub const PIPE_WRITE_SIZE_BYTES_ATOMIC: u64 = libc::PIPE_BUF as u64;
 
+/// Space for paths in `/proc`.
+const PATH_SIZE_BYTES: usize = 32;
+/// Space for the entries of a directory that are read at once.
+const ENTRIES_SIZE_BYTES: usize = 4096;
+/// Where an entry holds its length and its name, see getdents64(2).
+const ENTRY_LENGTH_OFFSET: usize = 16;
+const ENTRY_NAME_OFFSET: usize = 19;
+
 const SIGNAL_NAMES: [&str; 64] = [
     "SIGHUP",
     "SIGINT",
@@ -119,17 +127,116 @@ pub(super) fn pipe_capacity(descriptor: RawFd) -> u64 {
 /// the original descriptor instead would affect every program that shares it.
 pub(super) fn reopen_terminal(descriptor: RawFd) -> Result<Descriptor, SystemError> {
     assert!(descriptor >= 0);
-    let mut path = [0_u8; 32];
-    let mut writer = std::io::Cursor::new(&mut path[..31]);
-    let written =
-        std::io::Write::write_fmt(&mut writer, format_args!("/proc/self/fd/{descriptor}"));
-    assert!(written.is_ok(), "the longest path has 24 characters");
+    let mut path = [0; PATH_SIZE_BYTES];
+    let path = write_path(&mut path, format_args!("/proc/self/fd/{descriptor}"));
     let flags = libc::O_RDWR | libc::O_NOCTTY | libc::O_NONBLOCK | libc::O_CLOEXEC;
-    // SAFETY: the path ends with a zero, because the array starts out as zeros.
-    let result = call(Call::Terminal, || unsafe {
-        libc::open(path.as_ptr().cast::<c_char>(), flags) as isize
-    })?;
+    // SAFETY: the path ends with a zero.
+    let result = call(Call::Terminal, || unsafe { libc::open(path.as_ptr(), flags) as isize })?;
     Ok(Descriptor::from_result(result))
+}
+
+/// Writes a path into a buffer, because the tool must not allocate memory during a run.
+fn write_path<'buffer>(
+    buffer: &'buffer mut [u8; PATH_SIZE_BYTES],
+    path: std::fmt::Arguments<'_>,
+) -> &'buffer CStr {
+    buffer.fill(0);
+    let mut writer = std::io::Cursor::new(&mut buffer[..PATH_SIZE_BYTES - 1]);
+    let written = std::io::Write::write_fmt(&mut writer, path);
+    assert!(written.is_ok(), "the longest path has 24 characters");
+    let path = CStr::from_bytes_until_nul(buffer);
+    assert!(path.is_ok(), "the last byte stays zero");
+    path.unwrap_or_default()
+}
+
+/// Whether a program in the tool's own group has opened a terminal a second time, only to read
+/// from it. The `less` of BusyBox gets its keys in this way. Programs that have merely inherited
+/// the terminal can also write to it, so they do not count.
+///
+/// Looks only at links in `/proc` and never at the files behind them, which may be on a drive that
+/// does not answer. Programs of other users stay hidden.
+pub(super) fn has_reader(terminal: &CStr) -> bool {
+    assert!(!terminal.is_empty());
+    // SAFETY: the call has no requirements.
+    let own_group = unsafe { libc::getpgrp() };
+    assert!(own_group >= 0);
+    let is_reader = |process: i32| {
+        assert!(process > 0, "`/proc` has no other numbers");
+        // SAFETY: the call takes only an integer. It fails if the process has just ended.
+        if unsafe { libc::getpgid(process) } != own_group {
+            return false;
+        }
+        let mut path = [0; PATH_SIZE_BYTES];
+        let files = open_directory(write_path(&mut path, format_args!("/proc/{process}/fd")));
+        files.is_some_and(|files| any_number(&files, |file| only_reads(&files, file, terminal)))
+    };
+    open_directory(c"/proc").is_some_and(|processes| any_number(&processes, is_reader))
+}
+
+fn open_directory(path: &CStr) -> Option<Descriptor> {
+    assert!(!path.is_empty());
+    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC;
+    // SAFETY: the path ends with a zero.
+    let result = call(Call::Control, || unsafe { libc::open(path.as_ptr(), flags) as isize });
+    result.ok().map(Descriptor::from_result)
+}
+
+/// Whether one of the entries of a directory is a number that has the property.
+fn any_number(directory: &Descriptor, mut has_property: impl FnMut(i32) -> bool) -> bool {
+    assert!(directory.number() > libc::STDERR_FILENO);
+    for _ in 0..limits::DIRECTORY_READS_MAX {
+        let mut entries = [0_u8; ENTRIES_SIZE_BYTES];
+        // SAFETY: the buffer is writable for the given length.
+        let result = call(Call::Control, || unsafe {
+            let buffer = entries.as_mut_ptr();
+            libc::syscall(libc::SYS_getdents64, directory.number(), buffer, entries.len()) as isize
+        });
+        // It fails if the process has just ended.
+        let mut rest = &entries[..limits::index(result.unwrap_or(0))];
+        if rest.is_empty() {
+            return false;
+        }
+        while !rest.is_empty() {
+            let length = usize::from(u16::from_ne_bytes([
+                rest[ENTRY_LENGTH_OFFSET],
+                rest[ENTRY_LENGTH_OFFSET + 1],
+            ]));
+            assert!(length > ENTRY_NAME_OFFSET, "each entry has a name, so the loop ends");
+            let name = CStr::from_bytes_until_nul(&rest[ENTRY_NAME_OFFSET..length]);
+            let name = name.ok().and_then(|name| name.to_str().ok());
+            if name.and_then(|name| name.parse().ok()).is_some_and(&mut has_property) {
+                return true;
+            }
+            rest = &rest[length..];
+        }
+    }
+    false
+}
+
+/// Whether an open file of a process is the given terminal, opened only for reading.
+fn only_reads(files: &Descriptor, file: i32, terminal: &CStr) -> bool {
+    assert!(file >= 0);
+    let mut name = [0; PATH_SIZE_BYTES];
+    let name = write_path(&mut name, format_args!("{file}"));
+    assert!(terminal.to_bytes().len() < PATH_SIZE_BYTES, "a longer name would never match");
+    let mut target = [0_u8; PATH_SIZE_BYTES];
+    // SAFETY: the name ends with a zero, and the buffer is writable for the given length.
+    let result = call(Call::Control, || unsafe {
+        let buffer = target.as_mut_ptr().cast::<c_char>();
+        libc::readlinkat(files.number(), name.as_ptr(), buffer, target.len())
+    });
+    if target[..limits::index(result.unwrap_or(0))] != *terminal.to_bytes() {
+        return false;
+    }
+    // SAFETY: a status may be all zeros before it is filled in.
+    let mut status: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: the name ends with a zero, and the status is writable.
+    let result = call(Call::Control, || unsafe {
+        let flags = libc::AT_SYMLINK_NOFOLLOW;
+        libc::fstatat(files.number(), name.as_ptr(), &raw mut status, flags) as isize
+    });
+    // The permissions of the link show what the file was opened for.
+    result.is_ok() && status.st_mode & (libc::S_IRUSR | libc::S_IWUSR) == libc::S_IRUSR
 }
 
 /// Path of the terminal that belongs to the controlling side of a pseudo-terminal.
@@ -240,6 +347,7 @@ pub(super) fn error_number() -> *mut c_int {
 
 #[cfg(test)]
 mod tests {
+    use super::super::terminal::PseudoTerminal;
     use super::*;
 
     /// Goal: signal names match the numbers of this system. Method: compare the ends of the table
@@ -255,6 +363,24 @@ mod tests {
         assert_eq!(signal_name(64), "SIGRTMAX");
         assert!(std::panic::catch_unwind(|| signal_name(0)).is_err());
         assert!(std::panic::catch_unwind(|| signal_name(65)).is_err());
+    }
+
+    /// Goal: a program that reads from a terminal is told apart from one that only has it. Method:
+    /// open a terminal in different ways in this process.
+    #[test]
+    fn readers_of_a_terminal_are_found() {
+        let terminal = PseudoTerminal::create().unwrap();
+        let mut name = [0; 128];
+        let name = pseudo_terminal_name(terminal.controller.number(), &mut name).unwrap();
+        assert!(!has_reader(name), "this process has opened it for writing as well");
+        let path = name.to_str().unwrap();
+        let writer = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        assert!(!has_reader(name));
+        let reader = std::fs::File::open(path).unwrap();
+        assert!(has_reader(name));
+        drop((reader, writer));
+        assert!(!has_reader(name));
+        assert!(!has_reader(c"/dev/pts/none"));
     }
 
     /// Goal: signals that a C library reserves can be blocked and unblocked like others. Method:

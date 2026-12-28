@@ -1,0 +1,17 @@
+The record of a run whose output could not be saved looks complete.
+
+Scenario: C01
+System: alpine-3.25
+Requirement: 001/FR-017
+
+--- a/src/store.rs
++++ b/src/store.rs
+@@ -510,7 +510,7 @@
+         assert!(run_id > 0);
+         assert!(!self.database.is_in_transaction());
+         self.begin()?;
+-        self.save_outcome(run_id, "incomplete", finish)?;
++        self.save_outcome(run_id, "complete", finish)?;
+         self.commit()
+     }
+ 

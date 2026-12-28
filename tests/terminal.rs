@@ -154,6 +154,42 @@ fn less_in_a_pipeline_reacts_to_single_keys() {
     react_to_single_keys(&place, &["sh", "-c", "seq 1 1000 | less"], "23", b"q");
 }
 
+/// Goal: a pager can be used that reads its keys from the terminal behind stdout, as the one of
+/// BusyBox does. Method: do the same in a script, because few systems have that pager installed.
+#[test]
+fn a_pager_that_reads_from_stdout_reacts_to_single_keys() {
+    let place = Place::new("stdout-pager");
+    let script = "
+import os, termios
+keys = os.open(os.ttyname(1), os.O_RDONLY | os.O_NONBLOCK)
+os.dup2(os.open('/etc/services', os.O_RDONLY), 0)
+before = termios.tcgetattr(keys)
+single = termios.tcgetattr(keys)
+single[3] &= ~(termios.ICANON | termios.ECHO)
+termios.tcsetattr(keys, termios.TCSANOW, single)
+print('ready', flush=True)
+os.set_blocking(keys, True)
+is_end = os.read(keys, 10) == b'q'
+termios.tcsetattr(keys, termios.TCSANOW, before)
+raise SystemExit(0 if is_end else 1)";
+    react_to_single_keys(&place, &["python3", "-c", script], "ready", b"q");
+}
+
+/// Goal: a program that sets the modes of stdout but reads its keys from stdin, as editors do, gets
+/// all of them, also if it is busy for longer than others may wait for a key. Method: press six
+/// keys at once and take one of them every 0.2 seconds.
+#[test]
+fn a_busy_program_keeps_its_keys() {
+    let place = Place::new("busy");
+    let script = "stty raw -echo <&1; echo ready
+        for i in 1 2 3 4 5 6; do sleep 0.2; head -c 1 >> keys; done; stty sane <&1";
+    let mut user = User::start(&place, &[LOGRUN, "sh", "-c", script], ALL_SHOWN);
+    user.wait_for("ready");
+    user.press(b"abcdef");
+    assert_eq!(user.end().code(), Some(0));
+    assert_eq!(std::fs::read(place.directory.join("keys")).unwrap(), b"abcdef");
+}
+
 /// Goal: `more` can be used. Method: see `react_to_single_keys`.
 #[test]
 fn more_reacts_to_single_keys() {

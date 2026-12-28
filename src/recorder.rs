@@ -148,6 +148,7 @@ struct Recorder {
 fn record(setup: Setup) {
     let queue = setup.queue;
     queue.announce_thread();
+    queue.wait_for_command();
     let store_size_bytes_max = setup.store_size_bytes_max;
     let mut recorder = Recorder {
         queue,

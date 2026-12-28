@@ -1,0 +1,36 @@
+{
+ "programs": {
+  "sqlite3": [
+   "sqlite-3.53.4-1.fc45.x86_64.rpm"
+  ],
+  "tmux": [
+   "libutempter-1.2.1-21.fc45.x86_64.rpm",
+   "tmux-3.7c-1.fc45.x86_64.rpm"
+  ],
+  "zsh": [
+   "zsh-5.9.2-3.fc45.x86_64.rpm"
+  ]
+ },
+ "files": [
+  {
+   "address": "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Everything/x86_64/os/Packages/s/sqlite-3.53.4-1.fc45.x86_64.rpm",
+   "size_bytes": 1016179,
+   "sha256": "7781048d58c525e2ead0fdcaf120f11bb0587946f307aad0fb975bd36e809d0a"
+  },
+  {
+   "address": "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Everything/x86_64/os/Packages/l/libutempter-1.2.1-21.fc45.x86_64.rpm",
+   "size_bytes": 27174,
+   "sha256": "ecf248ae591affd49c23f58cff043061e1c189cab82e30549a20d0f9129957fa"
+  },
+  {
+   "address": "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Everything/x86_64/os/Packages/t/tmux-3.7c-1.fc45.x86_64.rpm",
+   "size_bytes": 625059,
+   "sha256": "ab8bd7ccb92cebf4f2f32682c6327898cb7583808389a42b93e2570bbba5e3d0"
+  },
+  {
+   "address": "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Everything/x86_64/os/Packages/z/zsh-5.9.2-3.fc45.x86_64.rpm",
+   "size_bytes": 3539066,
+   "sha256": "5d35a272551a5b188e1452a81f8f76c882b2ccea2e6ffbbbbb32079afbc946a5"
+  }
+ ]
+}

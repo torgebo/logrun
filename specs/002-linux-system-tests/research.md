@@ -104,7 +104,9 @@ and C28 in them. The results are under [Trial](#trial).
 | Alpine 3.25, aarch64 | 3.25.0, cloudinit | 206 |
 
 - **NixOS** has no such image. The usual way to build one starts a virtual machine inside a Nix build
-  (R1). The module `image/repart.nix` does not need one, so it is used.
+  (R1). The module `image/repart.nix` does not need one, but it needs user namespaces, which Ubuntu
+  24.04 and newer forbid for the accounts of Nix. So `default.nix` puts the image together with
+  `make-ext4-fs.nix`, `mtools` and `sfdisk`.
 - **Alternatives**: Installing each system from its packages would not give the "standard installation"
   that FR-010 asks for. Container images have no kernel and no service manager.
 
@@ -212,17 +214,26 @@ test system → pause → error → cache → file
 - **Need**: Some scenarios need programs in the supplier's version that the image may not contain:
   pagers and editors (C12), a terminal multiplexer (C11), container software (C18), the database client
   (C22), tools for quotas (C01).
-- **Decision** (not tried): For each system, a file `packages/<system>.json` lists the packages with
-  address and checksum, including what they depend on. A maintenance command creates it by asking the
-  system's own package manager. The runner downloads the packages like the images (R5), because Nix
-  would show no progress for them either. A scenario that needs them installs them without a network.
-- **NixOS** has no packages of this kind. The programs are a second result of `nixos.nix`, which is
-  copied into the system with `nix-store --export` and `--import`.
+- **Decision** (tried on all 11 systems): For each system, a file `packages/<system>.json` lists the
+  packages with address, size and checksum, including what they depend on and the image lacks. The
+  maintenance command `update_packages` creates it by asking the system's own package manager. The
+  runner downloads the packages like the images (R5), because Nix would show no progress for them
+  either. A scenario that needs them installs them without a network. The lists come to 5 MB (Fedora)
+  to 87 MB (Ubuntu 22.04, because of the kernel module for quotas), 410 MB in total.
+- **NixOS** has no packages of this kind. The programs are part of a second configuration
+  (`nixos_programs` in `default.nix`). Its files are copied into the running system, which then changes
+  to it.
 - **Rationale**: Only the package manager knows what the image already contains. FR-004 requires fixed
   versions. The tool itself is tested without these packages first (C25).
-- **Known exclusion** for C22: AlmaLinux 8, whose client is older than 3.38, and Ubuntu 22.04, which has
-  3.37.2. Debian 12 has 3.40.1.
-- **Possible exclusion** for the quota part of C01: some cloud kernels leave out support for quotas.
+- **Exclusion** for C22 on AlmaLinux 8, approved on 28 December 2026: its client 3.26 cannot open the
+  store at all, because the tables are strict, which needs 3.37. The README asked for 3.38 because of a
+  single function in the first query. The query now uses an older one, so Ubuntu 22.04 with its 3.37.2
+  needs no exclusion.
+- **Installed once**: `prepare.py` installs all programs of a system in a second prepared image, and
+  scenarios with programs start from it. Installing them in each scenario took 144 seconds on
+  AlmaLinux 8 when the computer was busy, because podman's packages build the rules of SELinux twice,
+  and would take far longer in emulation. C25 still runs on the image without any addition.
+- **Quotas** (C01) work on all systems. An exclusion is not needed.
 
 ### R12. No compiled helpers in the test systems
 
@@ -239,27 +250,42 @@ test system → pause → error → cache → file
 
 ### R13. aarch64
 
-- **Decision** (not tried): The emulator for all processors instead of the one for the computer's own,
+- **Decision** (tried): The emulator for all processors instead of the one for the computer's own,
   with the images of AlmaLinux 10 and Alpine 3.25. For C24, the kernel package `kernel-64k` of
   AlmaLinux 10 is installed when the image is prepared.
 - **Program file**: On x86_64, it is built with `clang` and musl's headers for aarch64, the way that
   `tests/alpine/check_aarch64.sh` already does. Nix provides both, so no container is needed.
 - **On an ARM computer**, the same images run with hardware support, and the documented build creates
   the program file.
+- **Only one emulated machine for two processor cores** (measured): An emulated processor is always
+  busy. With eight machines of two processors each on 8 cores, the start of AlmaLinux 10 took 7 minutes
+  and a single remote command 7 seconds, and 13 of its 28 scenarios failed, most of them at a time
+  limit. With four, each machine is about twice as fast.
+- **Scenarios wait for events, not for seconds**: In emulation, 7 seconds can pass before a command even
+  starts. A scenario therefore acts when the command has printed something or the shell shows its
+  prompt, and a command that has to last longer waits for a file from the runner. This holds on x86_64
+  as well, where the old waiting times were long enough only by chance.
+- **What emulation cannot show**: The time limits of the tool (FR-013). When 100 runs start at once
+  (C07), many reach the limit of 5 seconds. There, each run has to be recorded completely or reported
+  by a warning.
 
 ### R14. Time, memory and disk space
 
-| Resource | Estimate | Basis |
+| Resource | Amount | Basis |
 |----------|----------|-------|
-| Download, x86_64 | About 7 GB | Images 5.9 GB and programs 0.5 GB (measured), NixOS about 0.5 GB (estimated) |
-| Supplier's packages (R11) in addition | Not known | Known when the lists exist. `podman` with its dependencies will be the largest part |
+| Download, x86_64 | About 7 GB | Images 5.9 GB and programs 0.5 GB (measured), NixOS about 0.5 GB |
+| Supplier's packages (R11) in addition | 0.4 GB, and 0.8 GB of disk space for NixOS | Measured |
 | Download, aarch64 in addition | 1.1 GB | Images 0.7 GB, larger emulator 0.5 GB (measured) |
-| Disk space, x86_64 | About 21 GB | Images 5.9 and programs 2.0 GB (measured), prepared images 5.5 and running machines 8 GB (estimated) |
+| Disk space, x86_64 | About 15 GB | Images 5.9, programs 1.6, packages and NixOS 1.7, prepared images 2.8, running machines at most 2.8 GB (measured) |
+| Disk space, aarch64 in addition | About 5 GB | Images 0.7, emulator 2.2, compiler 1.7 GB (measured) |
 | Memory | 12 GB | 8 machines with 1.5 GB each (tried) |
-| Complete x86_64 run | 15 to 37 minutes | 297 tests, 8 at a time. C25 with 8 machines at once takes 18 seconds on Alpine and 35 on AlmaLinux 8 (measured), other scenarios up to a minute |
+| First preparation | 3.5 minutes | 21 images, without the downloads (measured) |
+| Complete x86_64 run | 21 to 23 minutes | 297 tests, 8 at a time (measured 13 times). No scenario takes longer than 86 seconds |
+| Complete aarch64 run, emulated | 61 minutes | 55 tests, 4 at a time (measured). The longest scenario takes 12 minutes (C09 on AlmaLinux 10) |
 
-- All of this is within the limits of the specification: 30 GB of disk space, 16 GB of memory and 60
-  minutes (SC-004). The processor is the limit: more than 8 machines at once would not help.
+- All of this is within the limits of the specification: 30 GB of disk space, 16 GB of memory, 60
+  minutes, and 3 minutes for one scenario (SC-004). The processor is the limit: more than 8 machines
+  at once would not help.
 
 ### R15. Checking that the tests notice faults
 
@@ -330,6 +356,51 @@ The same setup description and the same scenarios worked without changes.
   instead of 35 seconds (one measurement each). In return, 11 unpacked images of that size would need
   up to 27 GB more (estimated).
 
+### What the finished scenarios have shown
+
+- **Three faults of `logrun`**, all corrected: BusyBox `less` got no keys (C12), with very few open
+  files the command did not run at all (C19), and an idle run woke up once a second. See R2, R9 and R3
+  in the research of spec 001.
+- **How the third was found**: In the first complete run on aarch64, C08 got stuck on AlmaLinux 10. The
+  suspicion that only the busy computer was to blame was wrong. Eight emulated machines at once, each
+  with all four cases in a different order, needed this long until the kernel ended the program that
+  took all memory:
+
+  | Case | Median | Longest | Still going on after 300 seconds |
+  |------|--------|---------|----------------------------------|
+  | Without the tool | 52 s | 75 s | 0 of 8 |
+  | Tool before the correction | 300 s | 300 s | 5 of 8 |
+  | Tool after the correction | 118 s | 145 s | 0 of 8 |
+  | Without the tool, next to a small program that wakes up once a second | 114 s | 300 s | 3 of 8 |
+
+  With hardware support, there was no difference before the correction either: a median of 3.5 seconds
+  with the tool and 3.8 without it, 12 runs each on AlmaLinux 10. Why a run with the tool still takes
+  longer than one without it in emulation has not been examined.
+- **The driver of virtual consoles sleeps in `tcsetattr`** until the next key if the last line is still
+  being shown. C11 got stuck once because of this, without `logrun`. `react.py` now waits a moment
+  before it hides the input. Afterwards, 293 of 293 attempts went well, instead of 0 of 3.
+- **A test waited for text that was already there.** In the third complete run, C12 failed on Fedora 45
+  for the first time: the screens of `vi` differed. Vim shows for one second that a file is read-only,
+  and only then goes on. The step waited for a row that had been visible before, so it depended on the
+  load of the computer whether the comparison fell into this second. Each step now expects a row that
+  was not visible before, the runner checks this, and it compares only when the screen has come to rest.
+- **A start of Ubuntu 26.04 sometimes did not finish.** It happened once during development and once in
+  the first ten complete runs, where C20 was `not run`. After the first time, systems with systemd 256 or
+  newer got a unit from outside (`guest/report_start.service`) that shows on the console what the system
+  waits for, so the second time could be explained:
+  - Ubuntu starts `multipathd`, which looks for disks with several access paths, already before the
+    change to the real system. It is stopped before the change. In the failed start, the process was
+    still there 66 seconds later, and 116 jobs waited for it.
+  - With a process in its place that ignores the signal to end, the start failed in the same way, with
+    exactly the same 116 jobs. After 90 seconds, systemd ended the process, and the system was ready
+    after 103 seconds. The limit of the runner is 90 seconds.
+  - Why `multipathd` does not end is not known. In a running system, 1,501 ordinary stops and 702 more
+    during many device events all went well.
+  - **Correction**: The machine gets a setting from outside that keeps this service out of the early
+    start. Afterwards it runs as always, and the image stays as the supplier made it. No test system has
+    disks that need it earlier. Without it, the start went well even with the process that ignores the
+    signal. A longer limit would only have hidden the delay.
+
 ### Settings that worked
 
 The prototype was only a trial and is not part of the project. The runner takes over these settings:
@@ -344,7 +415,7 @@ The prototype was only a trial and is not part of the project. The runner takes 
 | nbdkit | `-f --exit-with-parent -U SOCKET --filter=pause --filter=error --filter=cache file DISK pause-control=SOCKET error=EIO error-pwrite-rate=100% error-zero-rate=100% error-trim-rate=100% error-file=FILE cache=writeback`, with `TMPDIR` in the folder of the machine |
 | Pause, resume | Send `p` or `r` to the control socket. The answer is the same letter as a capital |
 | Slow disk | Command `block_set_io_throttle` of the control channel with `bps_wr`, all other limits 0 |
-| Boot menu | Key `ret` by `send-key` during the first 6 seconds |
+| Boot menu | Key `ret` by `send-key` every 0.2 seconds until the system answers. One press can stop the countdown without choosing anything |
 | Setup disk | ISO file with the label `cidata`, made by `xorriso -as mkisofs -J -r` from `user-data` and `meta-data`, only at the first start |
 | Accounts | `disable_root: false`, the public key for each account, `lock_passwd: false` and a random `plain_text_passwd` |
 | Status of a command | The command is sent as `(COMMAND); s=$?; printf '\nstatus %s\n' $s >&2`. Without the last line, the connection has failed |

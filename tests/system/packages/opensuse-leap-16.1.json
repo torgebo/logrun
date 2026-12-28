@@ -1,0 +1,148 @@
+{
+ "programs": {
+  "nano": [
+   "nano-9.1-bp161.1.1.x86_64.rpm"
+  ],
+  "podman": [
+   "aardvark-dns-1.17.1-160100.2.2.x86_64.rpm",
+   "catatonit-0.2.0-160100.2.2.x86_64.rpm",
+   "conmon-2.2.1-160100.2.1.x86_64.rpm",
+   "container-selinux-2.250.0-160100.2.5.noarch.rpm",
+   "fuse-overlayfs-1.15-160100.4.1.x86_64.rpm",
+   "libcontainers-common-20260429-160100.2.1.noarch.rpm",
+   "libcontainers-default-policy-20260429-160100.2.1.noarch.rpm",
+   "libjansson4-2.14-160100.2.1.x86_64.rpm",
+   "libnftables1-1.1.3-160100.2.1.x86_64.rpm",
+   "libnftnl11-1.2.9-160100.2.1.x86_64.rpm",
+   "netavark-1.17.2-160100.2.2.x86_64.rpm",
+   "nftables-1.1.3-160100.2.1.x86_64.rpm",
+   "passt-20260612.a9c61ff-160100.2.7.x86_64.rpm",
+   "passt-selinux-20260612.a9c61ff-160100.2.7.noarch.rpm",
+   "podman-5.8.2-160100.2.3.x86_64.rpm",
+   "registries-conf-default-20260429-160100.2.1.noarch.rpm",
+   "runc-1.4.3-160100.2.3.x86_64.rpm"
+  ],
+  "sqlite3": [
+   "sqlite3-3.54.1-160100.1.1.x86_64.rpm"
+  ],
+  "tmux": [
+   "libevent-2_1-7-2.1.12-160100.2.1.x86_64.rpm",
+   "tmux-3.5a-160100.2.1.x86_64.rpm"
+  ],
+  "zsh": [
+   "zsh-5.9-160100.2.1.x86_64.rpm"
+  ]
+ },
+ "files": [
+  {
+   "address": "https://cdn.opensuse.org/distribution/leap/16.1/repo/oss/x86_64/nano-9.1-bp161.1.1.x86_64.rpm",
+   "size_bytes": 431437,
+   "sha256": "9eda2e4e10704e8d61085e76e9861b760291c0db865c2396789ccd50036aed7e"
+  },
+  {
+   "address": "https://cdn.opensuse.org/distribution/leap/16.1/repo/oss/x86_64/aardvark-dns-1.17.1-160100.2.2.x86_64.rpm",
+   "size_bytes": 995457,
+   "sha256": "eb464c835ae0eb90190bb9e1a9c3d346a9b3a72bf502c68900043b71d01a6219"
+  },
+  {
+   "address": "https://cdn.opensuse.org/distribution/leap/16.1/repo/oss/x86_64/catatonit-0.2.0-160100.2.2.x86_64.rpm",
+   "size_bytes": 295194,
+   "sha256": "758b117a23a1b2b7d7d5b044beec42aa132229f4035795d45365e9214cbc349f"
+  },
+  {
+   "address": "https://cdn.opensuse.org/distribution/leap/16.1/repo/oss/x86_64/conmon-2.2.1-160100.2.1.x86_64.rpm",
+   "size_bytes": 71565,
+   "sha256": "77932f5737b06177760d2155791ae19eb4519fe8b78bbea39fd4f7d6560ecd5c"
+  },
+  {
+   "address": "https://cdn.opensuse.org/distribution/leap/16.1/repo/oss/noarch/container-selinux-2.250.0-160100.2.5.noarch.rpm",
+   "size_bytes": 75978,
+   "sha256": "8e4239e4a3e799a9092ceb4cf8a27a96befe8dddbcffdffb6fb70f528f2b5d6a"
+  },
+  {
+   "address": "https://cdn.opensuse.org/distribution/leap/16.1/repo/oss/x86_64/fuse-overlayfs-1.15-160100.4.1.x86_64.rpm",
+   "size_bytes": 66666,
+   "sha256": "a17f7841763183ae6665914913a235b57bd061abcd4374c58e9982eaea189459"
+  },
+  {
+   "address": "https://cdn.opensuse.org/distribution/leap/16.1/repo/oss/noarch/libcontainers-common-20260429-160100.2.1.noarch.rpm",
+   "size_bytes": 468244,
+   "sha256": "c62e72f3ad947042cc6df9bfc1358558e7b7cfc304ca3b7b1832a26ec5cfff27"
+  },
+  {
+   "address": "https://cdn.opensuse.org/distribution/leap/16.1/repo/oss/noarch/libcontainers-default-policy-20260429-160100.2.1.noarch.rpm",
+   "size_bytes": 374241,
+   "sha256": "29c0eb84e35c5b7fe0abfd459732e24d569213285fe0f3564072c2bd411c20aa"
+  },
+  {
+   "address": "https://cdn.opensuse.org/distribution/leap/16.1/repo/oss/x86_64/libjansson4-2.14-160100.2.1.x86_64.rpm",
+   "size_bytes": 39686,
+   "sha256": "a3f7cece22b68da0baceb254b56fdc34a9eae76562f0b6ff851d8795a9fcbb3d"
+  },
+  {
+   "address": "https://cdn.opensuse.org/distribution/leap/16.1/repo/oss/x86_64/libnftables1-1.1.3-160100.2.1.x86_64.rpm",
+   "size_bytes": 372384,
+   "sha256": "2dcd8e82ca4a25dcb89400d36fc44e41ae6b9bb46af546e999da1b29c7943ef1"
+  },
+  {
+   "address": "https://cdn.opensuse.org/distribution/leap/16.1/repo/oss/x86_64/libnftnl11-1.2.9-160100.2.1.x86_64.rpm",
+   "size_bytes": 78523,
+   "sha256": "b840eb8254434cb48799d4822c274534f11f50da7034e837f3837e51658a9f97"
+  },
+  {
+   "address": "https://cdn.opensuse.org/distribution/leap/16.1/repo/oss/x86_64/netavark-1.17.2-160100.2.2.x86_64.rpm",
+   "size_bytes": 3602641,
+   "sha256": "7bd4e91a4b017823b5738dd5d70b1c8219cc2ffde23d37276e3555ccac98070a"
+  },
+  {
+   "address": "https://cdn.opensuse.org/distribution/leap/16.1/repo/oss/x86_64/nftables-1.1.3-160100.2.1.x86_64.rpm",
+   "size_bytes": 106472,
+   "sha256": "f39becb6ac7ab45dee820d48b266e2c069936e9df985312d772508264a2c1471"
+  },
+  {
+   "address": "https://cdn.opensuse.org/distribution/leap/16.1/repo/oss/x86_64/passt-20260612.a9c61ff-160100.2.7.x86_64.rpm",
+   "size_bytes": 428536,
+   "sha256": "e6ee3c67a80f1b15b184e336786ab37382c9eae1c42c67b2b0d1acaa502d11ea"
+  },
+  {
+   "address": "https://cdn.opensuse.org/distribution/leap/16.1/repo/oss/noarch/passt-selinux-20260612.a9c61ff-160100.2.7.noarch.rpm",
+   "size_bytes": 150796,
+   "sha256": "24b3e61045ddd4bc1dd24f02e0f4f177a60164e0120ed159ddeca71074d9df61"
+  },
+  {
+   "address": "https://cdn.opensuse.org/distribution/leap/16.1/repo/oss/x86_64/podman-5.8.2-160100.2.3.x86_64.rpm",
+   "size_bytes": 17789616,
+   "sha256": "4ee0f10a33a08755934da729189800678a202f6137b65019b2f7658549252ab9"
+  },
+  {
+   "address": "https://cdn.opensuse.org/distribution/leap/16.1/repo/oss/noarch/registries-conf-default-20260429-160100.2.1.noarch.rpm",
+   "size_bytes": 374317,
+   "sha256": "4af1f06322b5bdfc9b32547a8c6ecbbbb9469faa775e52e739674b06cb4b1ead"
+  },
+  {
+   "address": "https://cdn.opensuse.org/distribution/leap/16.1/repo/oss/x86_64/runc-1.4.3-160100.2.3.x86_64.rpm",
+   "size_bytes": 3901526,
+   "sha256": "00230af9ec171153b27f2b5434812350f0bbf5b205e8260a3d8c2ef5aeaebb01"
+  },
+  {
+   "address": "https://cdn.opensuse.org/distribution/leap/16.1/repo/oss/x86_64/sqlite3-3.54.1-160100.1.1.x86_64.rpm",
+   "size_bytes": 1123134,
+   "sha256": "4b1cf880e3af7c1991e6addcfb4cbb21a800fe1ef5055f0f39262ddc76b804a1"
+  },
+  {
+   "address": "https://cdn.opensuse.org/distribution/leap/16.1/repo/oss/x86_64/libevent-2_1-7-2.1.12-160100.2.1.x86_64.rpm",
+   "size_bytes": 304614,
+   "sha256": "741281da8e8ba4da6cd8e8f2b10961e9e0b1a82725aae8736d019a18faac2926"
+  },
+  {
+   "address": "https://cdn.opensuse.org/distribution/leap/16.1/repo/oss/x86_64/tmux-3.5a-160100.2.1.x86_64.rpm",
+   "size_bytes": 580614,
+   "sha256": "c70ce08023b0e9ce2b0cefa9d48abc697f2b4bdbc50612a3dc79330dd8a2a84a"
+  },
+  {
+   "address": "https://cdn.opensuse.org/distribution/leap/16.1/repo/oss/x86_64/zsh-5.9-160100.2.1.x86_64.rpm",
+   "size_bytes": 3539046,
+   "sha256": "8d562fa346037363d721cfc18dfa9816078c81cc38f35acac3e11f9b95af206d"
+  }
+ ]
+}

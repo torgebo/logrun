@@ -17,6 +17,8 @@ One entry in `tests/system/systems.json` for each distribution, version and arch
 | `service_manager` | `systemd` or `openrc` |
 | `file_system` | Default file system: `ext4`, `xfs` or `btrfs` |
 | `c_library` | `glibc` or `musl` |
+| `kernel` | Start of the kernel's version, for example `4.18` |
+| `network` | Only where the system's own choice does not fit: settings of the network for `cloud-init`. `ubuntu-26.04` would wait two minutes for a name server at each start |
 | `packages` | File with the supplier's packages: `packages/<name>.json`, for aarch64 `packages/<name>-aarch64.json`. For NixOS, the second result of `nixos.nix` |
 
 The runner compares `service_manager`, `file_system`, `c_library` and the version of the kernel with the
@@ -30,6 +32,7 @@ that is out of date.
 | Key | Checksum of image, setup description and runner version. If one changes, the image is prepared again |
 | Accounts | `tester` and `second`, both without special rights, and the administrator |
 | Place | `target/system-tests/prepared/` |
+| With programs | A second image for each group of programs that scenarios need and the system lacks: one with all programs of the supplier, and on AlmaLinux 10 for aarch64 one with the kernel for large pages |
 
 It is only read after it has been created. Each scenario gets an empty layer of its own (FR-002).
 
@@ -91,7 +94,7 @@ that occurs only sometimes would then stay hidden.
 | Field | Rule |
 |-------|------|
 | Scenario, part, system | Exactly one combination each |
-| Reason | For example "database client is older than 3.38" |
+| Reason | For example "database client is older than 3.37" |
 | Approved | Date on which the requester agreed (SC-001). Without it, the run fails |
 
 An excluded part that would work is reported, so that old exclusions are noticed.
@@ -105,9 +108,10 @@ All are constants in `tests/system/runner/limits.py`.
 | Checks before the start | 10 seconds | The run ends with a message |
 | Start of a system | 90 seconds, emulated 600 | `not run` |
 | First preparation of an image | 600 seconds, emulated 3,600 | All its scenarios are `not run` |
-| One scenario | 180 seconds, emulated 900 | `failed`, and the machine is ended |
-| One command in a test system | 60 seconds, unless the scenario says otherwise | `failed` |
-| Machines at once | One per processor core and 1.75 GB of free memory, at most 16 | The others wait |
+| One scenario | 180 seconds, emulated 1,800 | `failed`, and the machine is ended |
+| One command in a test system | 60 seconds, emulated 300, unless the scenario says otherwise | `failed` |
+| Text that a program has to show | 20 seconds, emulated 180 | `failed` |
+| Machines at once | One per processor core and 1.75 GB of free memory, at most 16. Emulated: one per two cores | The others wait |
 | Memory of a machine | 1,536 MiB | The system in it runs out of memory |
 | Store disk | 1 GiB | It is full |
 | Recorded messages and output | 16 MiB for each scenario | The middle is left out and marked |

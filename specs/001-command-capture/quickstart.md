@@ -7,7 +7,7 @@ These checks show the feature working from end to end. Details are in
 
 - `rustup`, which installs Rust 1.101 automatically, and a C compiler for musl: the packages `gcc`
   and `musl-tools` on Debian and Ubuntu, `gcc` and `musl-dev` on Alpine
-- The `sqlite3` command-line client, version 3.38 or newer
+- The `sqlite3` command-line client, version 3.37 or newer
 - Linux
 
 ## Setup
@@ -85,7 +85,7 @@ Failed runs of `make` in the last day:
 SELECT run_id, datetime(started_at_us / 1000000, 'unixepoch', 'localtime') AS started,
        duration_us / 1000 AS duration_ms, outcome, exit_code, signal_name
 FROM runs
-WHERE command = 'make' AND started_at_us > (unixepoch() - 86400) * 1000000
+WHERE command = 'make' AND started_at_us > (strftime('%s', 'now') - 86400) * 1000000
   AND (outcome <> 'exited' OR exit_code <> 0)
 ORDER BY run_id DESC;
 ```

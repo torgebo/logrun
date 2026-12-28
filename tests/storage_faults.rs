@@ -140,6 +140,35 @@ fn a_full_disk_does_not_stop_the_command() {
     assert_eq!(place.query("PRAGMA integrity_check", &[])[0][0].text(), "ok");
 }
 
+/// Goal: a low limit for open files never keeps the command from running. Either there is a
+/// complete record or exactly one warning. Method: all limits from 4, where the shell itself just
+/// works, to 24, where everything fits.
+#[test]
+fn few_open_files_do_not_stop_the_command() {
+    let mut recorded = Vec::new();
+    for limit in 4..=24 {
+        let place = Place::new(&format!("open-files-{limit}"));
+        let script = format!("ulimit -n {limit}; exec {LOGRUN} \"$@\"");
+        // Without redirections, for which the shell would need more files.
+        let command = ["sh", "-c", &script, "sh", "sh", "-c", "echo out; exit 4"];
+        let output = run(place.command(command[0]).args(&command[1..]));
+        assert_eq!(text(&output.stdout), "out\n", "with {limit}: {output:?}");
+        assert_eq!(output.status.code(), Some(4), "with {limit}: {output:?}");
+        let warnings: Vec<String> = text(&output.stderr).lines().map(str::to_owned).collect();
+        if warnings.is_empty() {
+            place.record().assert_exited(4);
+            recorded.push(limit);
+        } else {
+            assert_eq!(warnings.len(), 1, "with {limit}: {warnings:?}");
+            assert!(warnings[0].starts_with(NOT_RECORDED), "with {limit}: {warnings:?}");
+            let is_new = !place.store_path().exists() || place.records().is_empty();
+            assert!(is_new, "with {limit}: a record in spite of the warning");
+        }
+    }
+    let first = *recorded.first().expect("24 files are enough");
+    assert_eq!(recorded, (first..=24).collect::<Vec<_>>(), "more files are never worse");
+}
+
 /// Goal: FR-019: nobody else can read the store, whatever the user's settings are. Method: look at
 /// the modes of new files after a run without a file mode mask.
 #[test]

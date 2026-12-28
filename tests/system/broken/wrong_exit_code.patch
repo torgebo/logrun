@@ -1,0 +1,17 @@
+The tool returns a wrong exit code.
+
+Scenario: C25
+System: alpine-3.25
+Requirement: 001/FR-004
+
+--- a/src/run.rs
++++ b/src/run.rs
+@@ -990,7 +990,7 @@
+         assert!(self.outcome.is_some());
+         assert_eq!(self.storage.phase, Phase::Over);
+         match self.outcome.map(Outcome::ending) {
+-            Some(Ending::Status(status)) => exit(status),
++            Some(Ending::Status(status)) => exit(status.saturating_sub(1)),
+             Some(Ending::Signal(signal)) => {
+                 end_by(signal);
+                 exit(status_of_signal(signal))

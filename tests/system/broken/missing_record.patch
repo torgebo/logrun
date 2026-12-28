@@ -1,0 +1,28 @@
+The tool does not record a run, and does not say so.
+
+Scenario: C25
+System: alpine-3.25
+Requirement: 001/FR-012
+
+--- a/src/recorder.rs
++++ b/src/recorder.rs
+@@ -204,7 +204,7 @@
+     /// Opens the store and creates the record.
+     fn begin(&mut self, files: Option<StoreFiles>, start: &RunStart) -> Result<(), Problem> {
+         assert!(self.run_id.is_none());
+-        let Some(files) = files else {
++        let Some(files) = files.filter(|_| false) else {
+             return Err(Problem::NoLocation);
+         };
+         let store = self.store.insert(Store::open(files, self.monitor)?);
+--- a/src/run.rs
++++ b/src/run.rs
+@@ -984,7 +984,7 @@
+             (Some(problem), Some(run_id)) => {
+                 message(format_args!("warning: record {run_id} is incomplete: {problem}"));
+             }
+-            (Some(problem), None) => message(format_args!("warning: run not recorded: {problem}")),
++            (Some(_), None) => {}
+             (None, run_id) => assert!(run_id.is_some(), "without a problem there is a record"),
+         }
+         assert!(self.outcome.is_some());

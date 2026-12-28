@@ -1,0 +1,13 @@
+#!/bin/sh
+# Creates the lists of packages of test systems again, which `packages/` contains. This is the only
+# command that gives a test system access to the internet.
+#
+#   tests/system/update_packages NAME... [--arch ARCH]
+set -eu
+cd "$(dirname "$0")/../.."
+tests/system/run --list >/dev/null # Provides the programs from Nix.
+if ! command -v nix-store >/dev/null; then
+    PATH="/nix/var/nix/profiles/default/bin:$PATH"
+fi
+PATH="$PATH" PYTHONPATH=tests/system exec target/system-tests/roots/programs/bin/python3 -B \
+    -m runner.package_lists "$@"

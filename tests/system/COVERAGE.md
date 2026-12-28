@@ -1,0 +1,85 @@
+# System Tests: Requirements and Scenarios
+
+Created by `tests/system/run --coverage`. Do not edit.
+
+## Requirements
+
+| Requirement | Checked by |
+|-------------|------------|
+| 001/FR-001 | C21 |
+| 001/FR-002 | C13, C25, C27 |
+| 001/FR-003 | C09, C18, C21, C25 |
+| 001/FR-004 | C08, C09, C13, C14, C18, C25, C26 |
+| 001/FR-005 | C13, C17, C19 |
+| 001/FR-006 | C09, C10, C11 |
+| 001/FR-007 | C13 |
+| 001/FR-008 | Waiting for background output hardly depends on the system. Checked by `tests/signals.rs` and `tests/limits.rs`. |
+| 001/FR-009 | C11, C12, C18 |
+| 001/FR-010 | C25 |
+| 001/FR-011 | Settings hardly depend on the system. Checked by the unit tests of `src/settings.rs`. |
+| 001/FR-012 | C10, C17, C25 |
+| 001/FR-013 | C20, C21, C25, C26 |
+| 001/FR-014 | C21, C25 |
+| 001/FR-015 | C08 |
+| 001/FR-016 | Cutting long output hardly depends on the system. Checked by `tests/limits.rs`. |
+| 001/FR-017 | C01, C03, C04, C05 |
+| 001/FR-018 | C06, C15, C16 |
+| 001/FR-019 | C15 |
+| 001/FR-020 | C06, C07, C24 |
+| 001/FR-021 | C01, C02, C03, C16, C18, C19 |
+| 001/FR-022 | C04, C28 |
+| 001/FR-023 | C22, C23 |
+| 001/FR-024 | C19, C24 |
+| 001/FR-025 | C19 |
+| 001/FR-026 | C28 |
+| 003/FR-001 | C25, C27 |
+| 003/FR-002 | C25 |
+| 003/FR-003 | C05 |
+| 003/FR-004 | C23, C25 |
+| 003/FR-005 | A check of the build, not of the running program. `tests/portability.rs`. |
+| 003/FR-006 | C26, C27 |
+| 003/FR-007 | C26 |
+| 003/FR-008 | C02, C03 |
+| 003/FR-009 | The version with glibc was never published and does not start on several of the systems. Spec 003 has checked this with 202 runs. |
+
+Every scenario that compares a command with a direct run also checks 001/FR-003, 001/FR-004, 001/FR-010, 001/FR-012, 001/FR-013, 001/FR-014, 001/FR-017, 001/FR-021, 001/FR-023.
+
+## Scenarios
+
+| Scenario | Parts |
+|----------|-------|
+| C01 full disk | full disk, full quota |
+| C02 store cannot be written | read-only disk, folder of the administrator |
+| C03 disk errors | errors during a run |
+| C04 disk hangs | for 2 seconds, for 15 seconds |
+| C05 power failure | power failure during a run |
+| C06 file systems | default file system, in memory |
+| C07 100 runs at once | 100 runs |
+| C08 out of memory | command is killed, tool is killed |
+| C09 services | ends, status 3, stopped, stopped, only main process |
+| C10 login is cut off | connection is cut |
+| C11 terminals | remote login, terminal multiplexer, system console |
+| C12 pager and editors | less, vi, nano |
+| C13 shells | exit codes and pipelines, loop with Ctrl-C |
+| C14 crash dumps | one dump |
+| C15 two users | everything is readable by others |
+| C16 other accounts | administrator for a user, account without a home |
+| C17 program without permission | file system with noexec |
+| C18 containers | podman, without devices |
+| C19 limits | few open files, no more processes, little memory |
+| C20 clock is changed | forward, back |
+| C21 bytes that are not text | three language settings |
+| C22 queries of the README | failed runs, output, arguments and deletion |
+| C23 store from another system | there and back |
+| C24 large pages | pages of 64 KiB |
+| C25 basic scenario | standard installation, nothing but the tool |
+| C26 every signal | signals 1 to 64, blocked signals |
+| C27 preloaded library | library of the system |
+| C28 very slow disk | store at its limit |
+
+## Exclusions
+
+| Scenario | Part | System | Reason | Approved |
+|----------|------|--------|--------|----------|
+| C22 | failed runs | almalinux-8 | the supplier's sqlite3 3.26 cannot open the store. The README asks for 3.37 | 2026-12-28 |
+| C22 | output, arguments and deletion | almalinux-8 | the supplier's sqlite3 3.26 cannot open the store. The README asks for 3.37 | 2026-12-28 |

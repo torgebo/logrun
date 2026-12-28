@@ -158,6 +158,8 @@ struct State {
     stop_requested: bool,
     lock_awaited: bool,
     thread_started: bool,
+    /// The command has been started, or cannot be.
+    command_started: bool,
     /// The main loop has output for which there was no room.
     room_wanted: bool,
     notices: [Option<Notice>; limits::NOTICES_MAX],
@@ -194,6 +196,7 @@ impl Queue {
             stop_requested: false,
             lock_awaited: false,
             thread_started: false,
+            command_started: false,
             room_wanted: false,
             notices: [None; limits::NOTICES_MAX],
             notices_written: 0,
@@ -221,6 +224,15 @@ impl Queue {
         let waited =
             self.changed.wait_timeout_while(self.lock(), limit, |state| !state.thread_started);
         assert!(waited.is_ok_and(|(state, _)| state.thread_started), "the thread starts in time");
+    }
+
+    /// Lets the storage thread open the store.
+    pub fn announce_command(&self) {
+        let mut state = self.lock();
+        assert!(state.thread_started);
+        assert!(!state.command_started, "a run has one command");
+        state.command_started = true;
+        self.changed.notify_all();
     }
 
     /// Adds output. Returns false if there is no room, and wakes the main loop once there is.
@@ -309,6 +321,18 @@ impl Queue {
         assert_eq!(state.notices_written, 0);
         state.thread_started = true;
         self.changed.notify_one();
+    }
+
+    /// Waits until the command has been started. Starting it needs free descriptors, and the store
+    /// must not take the last ones. A program on a slow drive can take long to start, so in the end
+    /// the store is opened in any case.
+    pub fn wait_for_command(&self) {
+        let limit = Duration::from_millis(limits::STORAGE_WAIT_MS_MAX);
+        assert!(!limit.is_zero());
+        let state = self.lock();
+        assert!(state.thread_started);
+        let waited = self.changed.wait_timeout_while(state, limit, |state| !state.command_started);
+        assert!(waited.is_ok(), "a thread that fails stops the whole tool");
     }
 
     /// Waits until enough output has gathered, a request arrives or `pause` is over.

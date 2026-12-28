@@ -1,0 +1,8 @@
+# Given to systems with systemd 256 or newer from outside, see `machine.py`. If the system does not
+# finish its start, this shows on the console what it waits for. Otherwise it does nothing.
+[Unit]
+DefaultDependencies=no
+ConditionPathExists=!/etc/initrd-release
+[Service]
+StandardOutput=file:/dev/console
+ExecStart=/bin/sh -c 'sleep SECONDS; systemctl is-active -q sshd ssh && exit; systemctl list-jobs --no-pager; systemctl list-units --no-pager --state=activating,deactivating; ps axww -o pid,stat,wchan:30,etimes,args; for p in /proc/[0-9]*; do if grep -q "^State:.*D" $$p/status; then echo $$p; cat $$p/stack; fi; done; dmesg | tail -n 30'

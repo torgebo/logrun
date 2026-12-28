@@ -72,7 +72,11 @@ correct. Speed and the full test suite on such a machine have not been checked.
   2. copies terminal modes that the command sets on its pseudo-terminal to the real terminal;
   3. passes keystrokes to the stderr terminal while a program holds that one in raw mode. The
      program gets 20 ms to take each key from stdin first: `more` waits for a key there before it
-     reads it from stderr, and hung in 13 of 48 trials without this delay (0 of 200 with it).
+     reads it from stderr, and hung in 13 of 48 trials without this delay (0 of 200 with it). Keys go
+     to the stdout terminal in the same way, but only if a program of the tool's own group has opened
+     that terminal a second time just for reading. The `less` of BusyBox does so, as the system tests
+     on Alpine showed. Without this condition, editors would lose keys: they set raw mode on stdout
+     too, but read from stdin, and may be busy for more than 20 ms.
 - **Rationale**: Separate terminals alone are not enough. Without step 2, `curses` programs, `nano`
   and `htop` ignore keys. Without step 3, `less`, `more`, `man` and `git log` hang, because pagers
   [read the keyboard from the terminal behind stderr][less].
@@ -80,6 +84,9 @@ correct. Speed and the full test suite on such a machine have not been checked.
   pipes were ruled out by the clarification of FR-009.
 - **Known limit**: A program that sets raw mode on the stderr terminal but reads keys from stdin, and
   takes longer than 20 ms to do so, competes with step 3 for keystrokes.
+- **Known limit** (approved by the requester on 28 December 2026): The tool may not see which files the
+  program of a different user has open. The `less` of BusyBox then gets no keys, for example with
+  `logrun doas less FILE`.
 
 ### R3. One main loop, one storage thread
 
@@ -87,6 +94,12 @@ correct. Speed and the full test suite on such a machine have not been checked.
   uses `poll` on Linux and `select` on macOS. The storage thread owns the database connection and
   receives data through an 8 MiB queue. A second queue with a single entry carries the request to
   stop, so that it gets through even when the first is full.
+- **Without work, both sleep.** Everything that concerns the storage thread wakes it. It used to look
+  for work once a second as well, and that did harm in a system whose memory was used up: each time,
+  its code had to be read from the disk again, which kept the kernel from ending the program that
+  took the memory. In emulated systems, this lasted more than 5 minutes in 5 of 8 cases. Without the
+  regular look, the longest of 8 took 145 seconds. At a terminal, the main loop still looks for
+  changes every 50 ms (R2).
 - **Rationale**: On macOS, [`poll` does not support devices][poll], which includes terminals.
   `select` cannot watch descriptors of 1024 and above, so in that case the tool runs the command
   without recording (R9).
@@ -160,7 +173,9 @@ correct. Speed and the full test suite on such a machine have not been checked.
 
 - **Decision**:
   - If capture cannot be set up at all (no descriptors, terminal or thread), warn and replace the
-    tool with the command, unrecorded.
+    tool with the command, unrecorded. The storage thread opens the store only once the command has
+    been started. Before that, the store could take the last descriptors: with 11 or 12 allowed files,
+    the command was then not run at all, as the system tests showed.
   - If storage fails or uses up its 5 seconds, stop recording and keep forwarding. The main loop
     sends a stop request through its queue. The storage thread checks for it inside SQLite's busy and
     progress callbacks, so it also ends a call that is still running.

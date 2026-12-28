@@ -9,7 +9,7 @@ folder on an x86_64 computer.
 - The software listed under [Building](./contracts/build-and-test.md#building) and
   [Required programs](./contracts/build-and-test.md#required-programs)
 - `podman` for checks 2, 3 and 7, and about 3 GB of disk space for its images
-- `sqlite3`, version 3.38 or newer
+- `sqlite3`, version 3.37 or newer
 
 ## Setup
 

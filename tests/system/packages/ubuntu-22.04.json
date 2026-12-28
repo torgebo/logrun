@@ -1,0 +1,86 @@
+{
+ "programs": {
+  "podman": [
+   "conmon_2.0.25-2bds1-1.1_amd64.deb",
+   "containernetworking-plugins_0.9.1-2bds1-1ubuntu0.1_amd64.deb",
+   "libyajl2_2.1.0-3ubuntu0.22.04.1_amd64.deb",
+   "crun_0.17-2bdfsg-1.1ubuntu0.1_amd64.deb",
+   "golang-github-containers-image_5.16.0-3_all.deb",
+   "golang-github-containers-common_0.44.4-2bds1-1_all.deb",
+   "podman_3.4.4-2bds1-1ubuntu1.22.04.3_amd64.deb"
+  ],
+  "quota": [
+   "wireless-regdb_2026.05.30-0ubuntu1-7e22.04.1_all.deb",
+   "linux-modules-extra-5.15.0-208-generic_5.15.0-208.218_amd64.deb"
+  ],
+  "sqlite3": [
+   "sqlite3_3.37.2-2ubuntu0.10_amd64.deb"
+  ],
+  "zsh": [
+   "zsh-common_5.8.1-1_all.deb",
+   "zsh_5.8.1-1_amd64.deb"
+  ]
+ },
+ "files": [
+  {
+   "address": "https://snapshot.ubuntu.com/ubuntu/20261227T222807Z/pool/universe/c/conmon/conmon_2.0.25%2bds1-1.1_amd64.deb",
+   "size_bytes": 35120,
+   "sha256": "82f546d7dd56245cbc149970ba0fd559682840d2b1169a1275c5cad6cee02907"
+  },
+  {
+   "address": "https://snapshot.ubuntu.com/ubuntu/20261227T222807Z/pool/universe/g/golang-github-containernetworking-plugins/containernetworking-plugins_0.9.1%2bds1-1ubuntu0.1_amd64.deb",
+   "size_bytes": 6805866,
+   "sha256": "7b514b5847ec2928970454d6ea0ab4bcae7fa88c9438066c65e4615d6abbd810"
+  },
+  {
+   "address": "https://snapshot.ubuntu.com/ubuntu/20261227T222807Z/pool/main/y/yajl/libyajl2_2.1.0-3ubuntu0.22.04.1_amd64.deb",
+   "size_bytes": 21022,
+   "sha256": "484ac805072698ef966df448b14c1d2435c117b509927cbba2d05f1407339cd7"
+  },
+  {
+   "address": "https://snapshot.ubuntu.com/ubuntu/20261227T222807Z/pool/universe/c/crun/crun_0.17%2bdfsg-1.1ubuntu0.1_amd64.deb",
+   "size_bytes": 299382,
+   "sha256": "4b99aa2f88cff0917aea4fc7e5d165d7e1fbb98e342c5a88063f90399cf1e4a8"
+  },
+  {
+   "address": "https://snapshot.ubuntu.com/ubuntu/20261227T222807Z/pool/universe/g/golang-github-containers-image/golang-github-containers-image_5.16.0-3_all.deb",
+   "size_bytes": 29256,
+   "sha256": "3346f402c3f02acb1d480d449b2b11285882e23480cdce726ab98af8bf317ac2"
+  },
+  {
+   "address": "https://snapshot.ubuntu.com/ubuntu/20261227T222807Z/pool/universe/g/golang-github-containers-common/golang-github-containers-common_0.44.4%2bds1-1_all.deb",
+   "size_bytes": 28074,
+   "sha256": "c368b1c3fd6eea14ddf0cfbe5b0ad7910df986c28679666a76baf04554cd1ac2"
+  },
+  {
+   "address": "https://snapshot.ubuntu.com/ubuntu/20261227T222807Z/pool/universe/libp/libpod/podman_3.4.4%2bds1-1ubuntu1.22.04.3_amd64.deb",
+   "size_bytes": 10593578,
+   "sha256": "d6166c00d893b212d30e03b49cac3568bb4b46452b94c8d92e8b291ed5b6b953"
+  },
+  {
+   "address": "https://snapshot.ubuntu.com/ubuntu/20261227T222807Z/pool/main/w/wireless-regdb/wireless-regdb_2026.05.30-0ubuntu1%7e22.04.1_all.deb",
+   "size_bytes": 10178,
+   "sha256": "0c8f9893f577c890b3dd6d1f2b90a564b1627879dd58b2bf3ce17434d5ca17d0"
+  },
+  {
+   "address": "https://snapshot.ubuntu.com/ubuntu/20261227T222807Z/pool/main/l/linux/linux-modules-extra-5.15.0-208-generic_5.15.0-208.218_amd64.deb",
+   "size_bytes": 64056816,
+   "sha256": "617f3d1e89202e6bbf70a141f6ea3b1fc3e33a50c36092a6e2b767ebffb40051"
+  },
+  {
+   "address": "https://snapshot.ubuntu.com/ubuntu/20261227T222807Z/pool/main/s/sqlite3/sqlite3_3.37.2-2ubuntu0.10_amd64.deb",
+   "size_bytes": 769356,
+   "sha256": "82c696655ccebcb3ed871ed3738dc1e7cc8b02db3b6cb9fa98ea981a80751c8b"
+  },
+  {
+   "address": "https://snapshot.ubuntu.com/ubuntu/20261227T222807Z/pool/main/z/zsh/zsh-common_5.8.1-1_all.deb",
+   "size_bytes": 3985360,
+   "sha256": "cd5cc978a29090be42edcc116029cf9f56e8f72c43ae2038221fdd58c0d9123a"
+  },
+  {
+   "address": "https://snapshot.ubuntu.com/ubuntu/20261227T222807Z/pool/main/z/zsh/zsh_5.8.1-1_amd64.deb",
+   "size_bytes": 808808,
+   "sha256": "ca356353c30191c15d56afcb9519fc3d61534df876e29044b96bc102ed3e18ce"
+  }
+ ]
+}

@@ -49,7 +49,32 @@ on, [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md) has to go with it.
 - **If you have built an earlier version in this folder**, run `cargo clean` once. Otherwise an old
   program that needs glibc stays in `target/release/`.
 
-To look at records you need a SQLite client, for example `sqlite3` version 3.38 or newer.
+### Tested systems
+
+`logrun` is tested in virtual machines with these systems, including power failures, broken disks
+and lost connections (see [System tests](#system-tests)):
+
+| System | Kernel | Architecture |
+|--------|--------|--------------|
+| Debian 12 | 6.1 | x86_64 |
+| Debian 13 | 6.12 | x86_64 |
+| Ubuntu 22.04 | 5.15 | x86_64 |
+| Ubuntu 26.04 | 7.0 | x86_64 |
+| AlmaLinux 8 | 4.18 | x86_64 |
+| AlmaLinux 10 | 6.12 | x86_64, aarch64 |
+| Alpine 3.22 | 6.12 | x86_64 |
+| Alpine 3.25 | 7.3 | x86_64, aarch64 |
+| Fedora 45 | 7.2 | x86_64 |
+| openSUSE Leap 16.1 | 6.12 | x86_64 |
+| NixOS 26.11 | 6.18 | x86_64 |
+
+Other systems should work as well, but nobody has tried them in the same way.
+
+The systems on aarch64 were emulated on an x86_64 computer, and AlmaLinux 10 there also with memory
+pages of 64 KiB. This shows whether `logrun` works correctly, but not how fast it is. Faults that
+only appear on a real ARM processor would be missed as well.
+
+To look at records you need a SQLite client, for example `sqlite3` version 3.37 or newer.
 
 ## Use
 
@@ -95,7 +120,7 @@ sqlite3 ~/.local/share/logrun/logrun.db
 SELECT run_id, datetime(started_at_us / 1000000, 'unixepoch', 'localtime') AS started,
        duration_us / 1000 AS duration_ms, outcome, exit_code, signal_name
 FROM runs
-WHERE command = 'make' AND started_at_us > (unixepoch() - 86400) * 1000000
+WHERE command = 'make' AND started_at_us > (strftime('%s', 'now') - 86400) * 1000000
   AND (outcome <> 'exited' OR exit_code <> 0)
 ORDER BY run_id DESC;
 ```
@@ -199,6 +224,8 @@ These three can be changed with the settings above. The following are fixed:
   Set `LOGRUN_OUTPUT_WAIT_MS_MAX` or send a signal to end that. A second signal also stops waiting
   for a reader that has stopped reading.
 - Keys typed before a full-screen program ends can go to that program instead of the next one.
+- The `less` of BusyBox does not react to keys if it runs as a different user than the tool, for
+  example with `logrun doas less FILE`.
 - A program that turns off the output processing of its terminal does not turn it off in the real
   terminal, which still moves to the start of the line at each line feed.
 - Output written straight to `/dev/tty` is not captured.
@@ -206,6 +233,9 @@ These three can be changed with the settings above. The following are fixed:
   the record stays `unfinished`.
 - If the disk hangs for a moment, output goes on until 8 MiB are waiting to be saved. If the tool is
   killed with SIGKILL just then, more than the last second of output is missing from the record.
+- If the disk of the store hangs, or is so slow that saving takes longer than the 5 seconds for
+  storage, the tool ends only when the save in progress is finished. The output, the warning and the
+  exit status are right, and the output is held up for at most 5 seconds.
 - A record also stays `unfinished` if storage failed and could not be reached again before the end
   of the tool.
 - The first output of the very first run waits until the new store is safely on disk, which took up
@@ -271,3 +301,40 @@ options are in the [Containerfile](tests/alpine/Containerfile).
 The design is described in [specs/001-command-capture](specs/001-command-capture/plan.md) and, for
 the independence from glibc, in [specs/003-drop-glibc](specs/003-drop-glibc/plan.md). The rules for
 the code are in the [constitution](.specify/memory/constitution.md).
+
+### System tests
+
+These tests start complete Linux systems in virtual machines and check there what a container cannot
+show: other kernels, service managers and security rules, real disk errors and power failures.
+
+They need an x86_64 or ARM computer with Linux, hardware support for virtual machines, 16 GB of free
+memory and 30 GB of free disk space. Set it up once:
+
+1. Install [Nix](https://nixos.org/download/). It provides all other programs in fixed versions.
+2. Allow your account to use virtual machines: `sudo usermod -aG kvm "$USER"`, then log in again.
+3. Run `tests/system/run --prepare`. This downloads about 7 GB and shows the progress. If you
+   interrupt it, it continues later where it stopped.
+
+```sh
+tests/system/run                                      # everything, about 25 minutes
+tests/system/run --system debian-12 --scenario C04    # one scenario on one system
+tests/system/run --system debian-12 --scenario C04 --open   # look around in that system
+tests/system/run --arch aarch64                       # the ARM systems. Emulated: about an hour
+tests/system/run --list                               # all systems and scenarios
+tests/system/run --self-test                          # check the tests themselves
+tests/system/check_detection                          # do the tests notice faults?
+```
+
+`--program PATH` tests a finished program file instead of building one, for example before you pass
+it on. If a scenario fails, the report shows what was expected, what happened, and a folder with all
+commands, the messages of the system and the store. `tests/system/run --help` lists all options.
+
+What each scenario checks is listed in [COVERAGE.md](tests/system/COVERAGE.md), and the design is
+described in [specs/002-linux-system-tests](specs/002-linux-system-tests/plan.md).
+
+The tests write only to `target/system-tests/` and to the store of Nix. To delete everything:
+
+```sh
+rm -r target/system-tests
+nix-collect-garbage
+```

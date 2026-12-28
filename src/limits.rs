@@ -33,7 +33,9 @@ pub const LEFTOVER_SIZE_BYTES_MAX: u64 = MEBIBYTE;
 pub const TERMINAL_WRITE_SIZE_BYTES_MAX: u64 = 256;
 /// Keystrokes passed to a full-screen program in one pass of the main loop.
 pub const KEYS_SIZE_BYTES_MAX: u64 = 1024;
-/// How long the command may take a key from stdin before it is passed to its stderr terminal.
+/// Pieces in which a directory in `/proc` is read, enough for more than 100,000 processes.
+pub const DIRECTORY_READS_MAX: u32 = 1000;
+/// How long the command may take a key from stdin before it is passed to one of its terminals.
 pub const KEYS_DELAY_MS: u64 = 20;
 pub const TERMINAL_CHECK_INTERVAL_MS: u64 = 50;
 /// How often one system call is repeated after an interruption before giving up on it.
@@ -64,8 +66,9 @@ pub const COMMIT_INTERVAL_MS_MAX: u64 = 250;
 pub const LAST_PART_INTERVAL_MS_MAX: u64 = 500;
 pub const MARK_ATTEMPTS_MAX: u32 = 10;
 pub const MARK_PAUSE_MS_FIRST: u64 = 1_000;
-/// Longest pause of the storage thread before it looks for work again.
-pub const STORAGE_PAUSE_MS_MAX: u64 = 1_000;
+/// Longest pause of the storage thread before it looks for work again. All work wakes it, so this
+/// is only a bound. While memory is used up, each needless wake-up would slow the system down.
+pub const STORAGE_PAUSE_MS_MAX: u64 = 60_000;
 /// Longest wait for a locked store while the command is not held up by it.
 pub const LOCK_WAIT_MS_MAX: u64 = 60_000;
 

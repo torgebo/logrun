@@ -1,0 +1,17 @@
+The tool keeps a request to end for itself. The service manager sends it only to the tool.
+
+Scenario: C09
+System: almalinux-8
+Requirement: 001/FR-006
+
+--- a/src/run.rs
++++ b/src/run.rs
+@@ -646,7 +646,7 @@
+                 }
+             }
+             (_, Some(child)) => {
+-                if !event.has_reached(child.id()) {
++                if event.number != libc::SIGTERM && !event.has_reached(child.id()) {
+                     ignore_unreachable(child.send(event.number));
+                 }
+             }

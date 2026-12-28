@@ -54,9 +54,11 @@ pub fn main(arguments: &'static [&'static CStr]) -> ! {
         Ok(ready) => ready,
         Err(error) => run_unrecorded(command[0], &program, None, error),
     };
-    match prepare(command, &program, &settings, was_closed) {
-        Ok(prepared) => {
-            let mut run = Run::start(&program, &settings, signals, prepared);
+    let started = prepare(command, &program, &settings, was_closed)
+        .and_then(|prepared| Ok((start_command(&program, &signals, &prepared)?, prepared)));
+    match started {
+        Ok((start, prepared)) => {
+            let mut run = Run::new(start, &settings, signals, prepared);
             run.work();
             run.end(command[0])
         }
@@ -368,6 +370,36 @@ fn prepare(
     Ok(Prepared { streams: [stdout, stderr], ends: [stdout_end, stderr_end], storage })
 }
 
+/// When the command was started, and whether that worked.
+struct Start {
+    at: Instant,
+    result: Result<Child, StartError>,
+}
+
+/// Starts the command, and lets the storage thread open the store.
+///
+/// Fails if there are too few descriptors to start another process. The store has not been opened
+/// yet, so that the command can still take the place of the tool.
+fn start_command(
+    program: &Result<Program, StartError>,
+    signals: &Signals,
+    prepared: &Prepared,
+) -> Result<Start, SystemError> {
+    assert_eq!(prepared.storage.phase, Phase::Starting);
+    let ends = prepared.ends.each_ref().map(|end| end.as_ref().map(Descriptor::number));
+    assert!(ends.iter().flatten().all(|end| *end > libc::STDERR_FILENO));
+    let at = Instant::now();
+    let result = match program {
+        Ok(program) => match program.start(ends, &signals.original_mask()) {
+            Err(error) if error.is_out_of_descriptors() => return Err(error),
+            result => result.map_err(StartError::NotExecutable),
+        },
+        Err(error) => Err(*error),
+    };
+    prepared.storage.queue.announce_command();
+    Ok(Start { at, result })
+}
+
 impl Run {
     /// What is always true between two events.
     fn check(&self) {
@@ -387,23 +419,23 @@ impl Run {
         }
     }
 
-    /// Starts the command. Afterwards, no memory may be allocated any more.
-    fn start(
-        program: &Result<Program, StartError>,
-        settings: &Settings,
-        signals: Signals,
-        prepared: Prepared,
-    ) -> Self {
+    /// Takes over from the start of the command. Afterwards, no memory may be allocated any more.
+    fn new(start: Start, settings: &Settings, signals: Signals, prepared: Prepared) -> Self {
         let Prepared { streams, ends, storage } = prepared;
-        let started = Instant::now();
-        let mut run = Self {
+        let started = start.at;
+        let (child, outcome) = match start.result {
+            Ok(child) => (Some(child), None),
+            Err(error) => (None, Some(Outcome::NotStarted(error))),
+        };
+        assert_eq!(storage.phase, Phase::Starting);
+        let run = Self {
             started,
             terminal: ControllingTerminal::open(),
             streams,
             storage,
-            child: None,
+            child,
             is_stopped: false,
-            outcome: None,
+            outcome,
             duration_us: None,
             output_wait: settings.output_wait_ms_max.map(Duration::from_millis),
             output_deadline: None,
@@ -417,33 +449,11 @@ impl Run {
             order: 0,
             signals,
         };
-        let numbers = ends.each_ref().map(|end| end.as_ref().map(Descriptor::number));
-        run.start_command(program, numbers);
         // Only the command holds these now, so that closing them ends the output.
         drop(ends);
         run.check();
         allocator::GUARD.lock();
         run
-    }
-
-    fn start_command(
-        &mut self,
-        program: &Result<Program, StartError>,
-        ends: [Option<RawFd>; limits::STREAMS],
-    ) {
-        assert!(self.child.is_none());
-        assert!(self.outcome.is_none());
-        let started = match program {
-            Ok(program) => program
-                .start(ends, &self.signals.original_mask())
-                .map_err(StartError::NotExecutable),
-            Err(error) => Err(*error),
-        };
-        match started {
-            Ok(child) => self.child = Some(child),
-            Err(error) => self.outcome = Some(Outcome::NotStarted(error)),
-        }
-        assert!(self.child.is_some() != self.outcome.is_some());
     }
 
     fn now_us(&self) -> u64 {
@@ -584,10 +594,18 @@ impl Run {
         timeout
     }
 
-    /// Where to wait for the keyboard, if a full-screen program reads it through stderr.
+    /// The stream through whose terminal a full-screen program may read the keyboard.
+    fn stream_for_keys(&self) -> Option<usize> {
+        [1, 0]
+            .into_iter()
+            .find(|index| self.streams[*index].link.as_ref().is_some_and(TerminalLink::wants_keys))
+    }
+
+    /// Where to wait for the keyboard, if a full-screen program may read it through its output.
     fn keys_to_wait_for(&self) -> Option<(RawFd, Interest)> {
-        let link = self.streams[1].link.as_ref().filter(|link| link.wants_keys())?;
-        assert!(self.streams[1].is_open());
+        let index = self.stream_for_keys()?;
+        assert!(self.streams[index].is_open());
+        let link = self.streams[index].link.as_ref()?;
         if link.has_keys() {
             return Some((link.controller(), Interest::Write));
         }
@@ -768,18 +786,14 @@ impl Run {
         }
     }
 
-    /// Passes keys to a program that reads them from its stderr terminal. The program gets the
+    /// Passes keys to a program that reads them from an output terminal. The program gets the
     /// first chance to take them: some, such as `more`, are only woken by a key that is still
     /// waiting at stdin, and others read stdin after all.
     fn pass_keys(&mut self, slot: Option<Slot>) {
-        if self.streams[1].link.is_none() {
-            return;
-        }
         let is_ready = self.is_ready(slot);
         let now = Instant::now();
-        let is_foreground = self.terminal.is_in_foreground();
-        let link = self.streams[1].link.as_mut();
-        let Some(link) = link.filter(|link| link.wants_keys() && is_foreground) else {
+        let index = self.stream_for_keys().filter(|_| self.terminal.is_in_foreground());
+        let Some(link) = index.and_then(|index| self.streams[index].link.as_mut()) else {
             self.keys_due = None;
             return;
         };

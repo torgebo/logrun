@@ -1,6 +1,6 @@
 //! Pseudo-terminals for the command, and what makes them look like the user's terminal (R2).
 
-use super::descriptors::{Descriptor, ReadOutcome, read, write};
+use super::descriptors::{Descriptor, ReadOutcome, read, unread_size, write};
 use super::fault::Call;
 use super::{SystemError, call, system};
 use crate::limits;
@@ -347,7 +347,7 @@ impl TerminalLink {
         Ok(true)
     }
 
-    /// Whether a program reads single keys from this terminal, as pagers do.
+    /// Whether a program may read single keys from this terminal, as pagers do.
     #[must_use]
     pub fn wants_keys(&self) -> bool {
         self.check();
@@ -374,6 +374,23 @@ impl TerminalLink {
         self.controller
     }
 
+    /// Whether keys that are still waiting belong to this terminal. Programs that set the modes of
+    /// stderr read from there. Most that set those of stdout read from stdin, such as editors, and
+    /// would lose the keys if they are busy.
+    fn may_take_keys(&self, keyboard: RawFd) -> bool {
+        assert!(keyboard > libc::STDERR_FILENO);
+        assert!(self.keys_length == 0, "earlier keys come first");
+        if self.real == libc::STDERR_FILENO {
+            return true;
+        }
+        if unread_size(keyboard).unwrap_or(0) == 0 {
+            return false;
+        }
+        let mut name = [0; 128];
+        let name = system::pseudo_terminal_name(self.controller, &mut name);
+        name.is_ok_and(system::has_reader)
+    }
+
     /// Passes keys from the real terminal to the program. Must only be called in the foreground,
     /// because the system stops programs that read keys in the background.
     ///
@@ -386,6 +403,9 @@ impl TerminalLink {
             return Ok(());
         };
         if !self.has_keys() {
+            if !self.may_take_keys(keyboard) {
+                return Ok(());
+            }
             self.keys_length = match read(keyboard, &mut self.keys)? {
                 ReadOutcome::Data(length) => limits::index(length),
                 ReadOutcome::WouldBlock | ReadOutcome::End => 0,

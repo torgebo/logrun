@@ -276,8 +276,8 @@ impl Sink {
     }
 }
 
-/// Bytes in a pipe that have not been read yet.
-fn unread_size(descriptor: RawFd) -> Result<u64, SystemError> {
+/// Bytes in a pipe or a terminal that have not been read yet.
+pub(super) fn unread_size(descriptor: RawFd) -> Result<u64, SystemError> {
     assert!(descriptor >= 0);
     let mut size: libc::c_int = 0;
     // SAFETY: the request writes one integer to the given place.

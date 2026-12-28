@@ -193,6 +193,7 @@ impl Storage {
             buffers: Buffers::allocate(),
         };
         recorder::start(setup).unwrap();
+        queue.announce_command();
         let storage = Self { queue, sizes: [0; 2], order: 0 };
         assert_eq!(storage.next_notice(), Notice::Recorded(1));
         storage
@@ -418,6 +419,42 @@ fn the_log_is_merged_when_idle() {
     assert!(log_size() <= limits::LOG_SIZE_BYTES_IDLE_MAX, "after a pause: {}", log_size());
     run(&mut place.logrun(&["head", "-c", "5M", "input"]));
     assert!(log_size() <= limits::LOG_SIZE_BYTES_IDLE_MAX, "after 5 MiB: {}", log_size());
+}
+
+/// How often all threads of a process were woken up so far.
+fn count_wake_ups(process: u32) -> u64 {
+    let threads = std::fs::read_dir(format!("/proc/{process}/task")).unwrap();
+    let mut count = 0;
+    for thread in threads {
+        let status = std::fs::read_to_string(thread.unwrap().path().join("status")).unwrap();
+        let line = status.lines().find(|line| line.starts_with("voluntary_ctxt_switches:"));
+        count += line.unwrap().split_whitespace().nth(1).unwrap().parse::<u64>().unwrap();
+    }
+    assert!(count > 0, "a run has waited for something before its command was started");
+    count
+}
+
+/// Goal: a run whose command is silent does nothing. Each wake-up needs parts of the program in
+/// memory, and a system whose memory is used up then reads them from the disk again and again.
+/// Method: wait until the first line is saved, and then count the wake-ups in 3 seconds.
+#[test]
+fn a_silent_run_stays_asleep() {
+    let place = Place::new("asleep");
+    let mut command = place.logrun(&["sh", "-c", "echo x; cat"]);
+    let mut child = start_waiting_run(command.stderr(Stdio::null()));
+    let mut last = 0;
+    wait_until("the run to fall asleep", || {
+        std::thread::sleep(Duration::from_millis(600));
+        let before = std::mem::replace(&mut last, count_wake_ups(child.id()));
+        last == before
+    });
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(count_wake_ups(child.id()) - last, 0, "wake-ups in 3 seconds");
+    drop(child.stdin.take());
+    assert_eq!(wait(&mut child).code(), Some(0));
+    let record = place.record();
+    record.assert_exited(0);
+    assert_eq!(place.output(record.run_id, 1), b"x\n");
 }
 
 /// Goal: `LOGRUN_OUTPUT_WAIT_MS_MAX` ends the wait for background processes, and the default waits

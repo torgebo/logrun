@@ -47,7 +47,7 @@ scenario in 3, emulated aarch64 run in 2 hours
 `target/system-tests/` and the Nix store; 16 GB of memory and 30 GB of disk space
 
 **Scale/Scope**: 27 scenarios × 11 systems = 297 tests on x86_64, 28 scenarios on 2 systems on aarch64.
-About 2,500 lines of Python and 300 lines of Nix (estimated)
+About 5,400 lines of Python and shell, 1,600 lines of self-tests and 170 lines of Nix
 
 ## Constitution Check
 
@@ -70,9 +70,9 @@ About 2,500 lines of Python and 300 lines of Nix (estimated)
 | Resource | Amount | Known from |
 |----------|--------|------------|
 | Network | 7 GB once, 1.1 GB more for aarch64 | Mostly measured (R14) |
-| Disk | 21 GB, of which 8 GB only during a run | Estimated |
-| Memory | 12 GB with 8 machines | Chosen |
-| Processor | All cores, 15 to 37 minutes for a complete run | Estimated from measurements with Alpine and AlmaLinux 8 (R14) |
+| Disk | 15 GB, of which 3 GB only during a run. 5 GB more for aarch64 | Measured (R14) |
+| Memory | 12 GB with 8 machines | Chosen, and enough |
+| Processor | All cores, 21 to 23 minutes for a complete run. 61 minutes for aarch64 in emulation | Measured |
 
 ## Project Structure
 
@@ -104,7 +104,7 @@ tests/
 └── system/
     ├── run                      # Start script: checks, build, Nix, runner
     ├── check_detection          # Tests the broken versions
-    ├── update_packages          # Creates a list of packages again
+    ├── update_packages          # Creates lists of packages again
     ├── default.nix              # Environment of the runner, images, packages
     ├── nixpkgs.nix              # Version and checksum of the package collection
     ├── systems.json             # The test systems
@@ -113,6 +113,11 @@ tests/
     ├── runner/
     │   ├── __main__.py          # Options, order, parallel machines
     │   ├── limits.py            # All limits
+    │   ├── places.py            # Folders and programs
+    │   ├── process.py           # Helpers for processes and sockets
+    │   ├── pool.py              # Jobs at the same time
+    │   ├── worker.py            # One scenario on one system, in its own process group
+    │   ├── running.py           # Folder of a run in progress, which others leave alone
     │   ├── systems.py           # Reads and checks systems.json
     │   ├── downloads.py         # Images and packages, with progress bar
     │   ├── machine.py           # Start, stop, power failure, control channel
@@ -121,6 +126,7 @@ tests/
     │   ├── console.py           # Serial console and messages
     │   ├── prepare.py           # Prepared images
     │   ├── packages.py          # Installs packages without a network
+    │   ├── package_lists.py     # Creates the lists, for update_packages
     │   ├── terminal.py          # Terminal that a scenario types in
     │   ├── records.py           # Reads a copy of the store
     │   ├── compare.py           # Direct run and run with the tool
@@ -130,10 +136,11 @@ tests/
     │   └── scenarios/
     │       ├── basic.py         # C25
     │       ├── storage.py       # C01 to C07, C28
-    │       ├── sessions.py      # C08 to C14, C26
+    │       ├── sessions.py      # C08 to C10, C14, C26
+    │       ├── interactive.py   # C11 to C13
     │       ├── restricted.py    # C15 to C21, C27
     │       └── stores.py        # C22 to C24
-    ├── guest/block_signals.py   # Runs in the test system (C26)
+    ├── guest/                   # Run in the test system: facts, outcome of a command, signals
     ├── self_tests/test_*.py     # Tests of the runner, one file per module
     ├── broken/*.patch           # Five faults for SC-003
     └── COVERAGE.md              # Created by the runner
@@ -209,8 +216,8 @@ the test system needs no database client, and the check does not depend on the t
 
 | Risk | Effect | Response |
 |------|--------|----------|
-| Nine systems have not been tried yet, and NixOS has no ready image | Some may need their own setup | They are added one at a time in step 2, each with C25 first |
-| A complete run takes longer than 60 minutes | SC-004 is missed | 15 to 37 minutes are expected (R14). If needed, saved states (R6) |
+| Nine systems had not been tried when this was planned, and NixOS has no ready image | Some may need their own setup | Did not happen: all 11 use the same setup, and Nix builds the image of NixOS |
+| A complete run takes longer than 60 minutes | SC-004 is missed | Did not happen: 21 to 23 minutes (R14). Saved states (R6) are not needed |
 | Real disks and old systems show more faults in the tool | More work than planned | FR-018. Each one is reported with a proposal and not hidden by a weaker scenario |
 | Suppliers delete old images or packages | A fresh computer cannot download them | The message names the image. Updating is one entry with a new checksum |
 | Packages cannot be listed with fixed versions on some system | C11, C12, C18 or C22 cannot run there | Listed exclusion that the requester approves |

@@ -1,0 +1,16 @@
+The tool loses the first byte of each piece of output that it forwards.
+
+Scenario: C25
+System: alpine-3.25
+Requirement: 001/FR-003
+
+--- a/src/stream.rs
++++ b/src/stream.rs
+@@ -282,6 +282,7 @@
+             if !self.has_output_to_forward() {
+                 break;
+             }
++            self.forwarded = (self.forwarded + 1).min(self.size - 1);
+             match self.sink.write(self.bytes(self.forwarded, self.size)) {
+                 Ok(WriteOutcome::Written(length)) => {
+                     assert!(length <= self.size - self.forwarded);
