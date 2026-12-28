@@ -1,0 +1,37 @@
+# Specification Quality Checklist: Git Commit History in Records
+
+**Purpose**: Validate specification completeness and quality before proceeding to planning
+**Created**: 2026-12-28
+**Feature**: [spec.md](../spec.md)
+
+## Content Quality
+
+- [x] No implementation details (languages, frameworks, APIs)
+- [x] Focused on user value and business needs
+- [x] Written for non-technical stakeholders
+- [x] All mandatory sections completed
+
+## Requirement Completeness
+
+- [x] No [NEEDS CLARIFICATION] markers remain
+- [x] Requirements are testable and unambiguous
+- [x] Success criteria are measurable
+- [x] Success criteria are technology-agnostic (no implementation details)
+- [x] All acceptance scenarios are defined
+- [x] Edge cases are identified
+- [x] Scope is clearly bounded
+- [x] Dependencies and assumptions identified
+
+## Feature Readiness
+
+- [x] All functional requirements have clear acceptance criteria
+- [x] User scenarios cover primary flows
+- [x] Feature meets measurable outcomes defined in Success Criteria
+- [x] No implementation details leak into specification
+
+## Notes
+
+- Items marked incomplete require spec updates before `/speckit-clarify` or `/speckit-plan`
+- The requester answered both open questions on 28 December 2026: only the commit that is checked out (FR-002), and two fields `modified` and `untracked` instead of `dirty` (FR-003).
+- Git is the subject of the request, so the spec uses its terms (commit, tracked file, submodule). The users of this feature are developers.
+- "Checked while writing this specification" in Assumptions holds measurements behind the time limit (FR-008, SC-003). They are input to planning and prescribe no solution.
