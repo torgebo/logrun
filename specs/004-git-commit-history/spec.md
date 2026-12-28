@@ -58,7 +58,7 @@ A developer leaves the tool in front of all their commands. Looking up the Git i
 
 A developer installs the new version and goes on using their existing store. All earlier records are still there, and it is clear that they were made before Git information was recorded.
 
-**Why this priority**: This is the first change to the layout of the store. Losing records would cost more than the new information is worth.
+**Why this priority**: This is the first addition to the layout of the store. Losing records would cost more than the new information is worth.
 
 **Independent Test**: Fill a store with the previous version, run one command with the new version, and compare all earlier records.
 
@@ -66,8 +66,9 @@ A developer installs the new version and goes on using their existing store. All
 
 1. **Given** a store of the previous version, **When** the new version records its first run, **Then** all earlier records are unchanged and the new run is stored with its Git information.
 2. **Given** the same store, **When** the user looks at an earlier run, **Then** they can tell "made before this feature" from "no repository" and "could not be determined".
-3. **Given** the store is being converted, **When** the tool is forcibly killed at any moment, **Then** the store opens normally, no record is lost, and the next run completes the conversion.
-4. **Given** 100 runs started at the same moment with a store of the previous version, **When** all have finished, **Then** the store has been converted once and holds 100 more complete records.
+3. **Given** the new version is preparing the store for Git information, **When** it is forcibly killed at any moment, **Then** the store opens normally, no record is lost, and the next run completes the preparation.
+4. **Given** 100 runs started at the same moment with a store of the previous version, **When** all have finished, **Then** the store has been prepared once and holds 100 more complete records.
+5. **Given** a store that the new version has used, **When** the previous version records a run in it, **Then** that works as before, and the record looks like one from before this feature.
 
 ---
 
@@ -94,17 +95,17 @@ A developer wants to know since when a test has been failing. With one documente
 - **Another repository inside this one that is not a submodule**: it counts as untracked, as in `git status`.
 - **Unresolved merge conflict**: `modified` is true.
 - **Empty folder**: it does not count, because Git does not track folders.
-- **Git is set not to show new files**: `untracked` is still true if there are any. That setting only affects what Git displays.
+- **Git is set not to show new files, or to ignore changes in submodules**: both fields are determined all the same. These settings only affect what Git displays.
 - **Environment variables that point Git to another repository, for example inside a Git hook**: the tool follows them as Git does.
 - **Repository that belongs to another user**: if Git itself refuses to use it, the information counts as not determined.
 - **Repository of which some content is only on a server**: the tool fetches nothing. If `modified` cannot be determined without it, it is unknown.
-- **State that can only be determined by a program named in the repository's settings**: that program is not started. `modified` is unknown, unless another change already makes it true.
+- **File whose state can only be determined by an external program (a filter such as Git LFS or git-crypt)**: that program is not started, whoever has set it up. `modified` is unknown, unless another change already makes it true. This only concerns files with a new time stamp and an unchanged size, because Git recognizes any other change without the program.
 - **Repository on a disk that is slow or does not answer**: the time limit applies there too.
 - **Repository changes while the tool looks**: the record can show the state before or after that change, but never a commit that was not checked out.
 - **Command that cannot be started**: the failed attempt is recorded with Git information as well.
 - **Command that itself uses the tool**: each record holds the Git information of its own working directory and start time.
-- **Older version of the tool with a converted store**: it leaves the store untouched, warns, and runs the command without recording, as spec 001 demands.
-- **Older version that is still recording a run during the conversion**: its command is unaffected. Its record can stay unfinished, but never appears complete if something is missing.
+- **Older version of the tool that uses the same store, before, during or after its preparation**: it goes on recording as usual, without Git information.
+- **Signal that ends the tool while it looks up the information**: the tool ends by that signal, as the command would have. The command is not started, and there is no record.
 
 ## Requirements *(mandatory)*
 
@@ -132,12 +133,12 @@ A developer wants to know since when a test has been failing. With one documente
 **Store**
 
 - **FR-012**: The Git information MUST be stored with the run in the same store and be deleted together with it. Its layout MUST be documented, with example queries for all runs of one commit and for runs of one command on unchanged code (`modified` and `untracked` both false).
-- **FR-013**: The new version MUST convert a store of the previous version by itself on first use, without losing or changing any record. If it is interrupted at any moment, the store MUST still be usable. The limit on waiting for storage (001/FR-022) also applies to the conversion.
-- **FR-014**: The documentation MUST say that older versions of the tool no longer record into a converted store.
+- **FR-013**: The new version MUST prepare a store of the previous version by itself on first use, without losing or changing any record. The time for this MUST NOT depend on the number of runs in the store. If it is interrupted at any moment, the store MUST still be usable.
+- **FR-014**: Versions of the tool without this feature MUST be able to go on recording into the same store. The documentation MUST say that their records contain no Git information.
 
 **Tests**
 
-- **FR-015**: The system tests of spec 002 MUST contain scenarios for this feature on every supported system. They MUST cover at least a clean repository, one with a modified file, one with an untracked file, a directory outside any repository, a computer without Git, and the conversion of a store. The rules of spec 002 apply to them.
+- **FR-015**: The system tests of spec 002 MUST contain scenarios for this feature on every supported system. They MUST cover at least a clean repository, one with a modified file, one with an untracked file, a directory outside any repository, a computer without Git, and a store of the previous version. The rules of spec 002 apply to them.
 
 ### Key Entities
 
@@ -153,7 +154,7 @@ A developer wants to know since when a test has been failing. With one documente
 - **SC-003**: Outside a repository, a short command takes at most 1 millisecond longer (median) than with the previous version. In a repository with 10,000 tracked files, the tool still adds less than 25 milliseconds (001/SC-004). In no repository does the lookup delay the start by more than its limit plus 10 milliseconds.
 - **SC-004**: After 100 runs in a repository, all of its files are byte-for-byte unchanged, and 100 out of 100 commits made at the same time as a run succeed.
 - **SC-005**: In a repository that names a program in every setting and hook that Git would use when asked for the state, the tool starts none of them.
-- **SC-006**: After converting a store with 1,000 runs of the previous version, all 1,000 records are unchanged. After a forced end during the conversion, the store is usable and complete in 50 out of 50 trials.
+- **SC-006**: After the new version has used a store with 1,000 runs of the previous version, all 1,000 records are unchanged. After a forced end during the preparation, the store is usable and complete in 50 out of 50 trials. The previous version can record into the store afterwards.
 - **SC-007**: A developer who has not used the feature before finds all runs of a given commit in under 2 minutes, using only the documentation and a standard database client.
 - **SC-008**: With this feature finished, ten complete runs of the system tests in a row on x86_64 give the same results, and every scenario passes or is an exclusion that the requester has approved. This also fulfils 002/SC-002.
 
@@ -164,7 +165,7 @@ A developer wants to know since when a test has been failing. With one documente
 - Git information is recorded without being asked for, because a record made without it cannot be completed later.
 - The commit history from the request results from the commits of successive runs.
 - The two fields replace `dirty` from the request. A repository is dirty if one of them is true, and the documentation shows how to ask for that.
-- 100 milliseconds is the default limit because a delay of that length is hardly noticed, and because it was enough for large repositories in the measurement below.
+- 100 milliseconds is the default limit because a delay of that length is hardly noticed, and because it was enough for repositories with up to about 100,000 files in the measurements.
 - Only Git is supported, no other version control system.
 - Out of scope: earlier commits, commit messages, branch names, tags, the changes themselves, the state of the repository after the command, and commands of the tool for searching records.
 - Whether the tool asks an installed Git or reads the repository itself is decided in planning. Either way, `logrun` stays a single file that also works on computers without Git.

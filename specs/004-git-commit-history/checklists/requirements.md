@@ -35,3 +35,4 @@
 - The requester answered both open questions on 28 December 2026: only the commit that is checked out (FR-002), and two fields `modified` and `untracked` instead of `dirty` (FR-003).
 - Git is the subject of the request, so the spec uses its terms (commit, tracked file, submodule). The users of this feature are developers.
 - "Checked while writing this specification" in Assumptions holds measurements behind the time limit (FR-008, SC-003). They are input to planning and prescribe no solution.
+- Changed during planning, for reasons given in [research.md](../research.md): older versions can go on using the store instead of being shut out (FR-013, FR-014, SC-006, R6), external filter programs are never started, whoever has set them up (R3), and settings that only hide something do not count (R4). An edge case on signals during the lookup was added (R5).
