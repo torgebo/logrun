@@ -95,3 +95,15 @@ class PackagesTest(RunnerTest):
         self.assertEqual(programs, {"nano": ["https://e.org/a"],
                                     "tmux": ["https://e.org/a", "https://e.org/b"]})
         self.assertEqual(checksums, {"https://e.org/a": checksum})
+
+    def test_a_single_program_leaves_the_others_as_they_are(self):
+        """Goal: adding a program changes no other. Method: replace one of two, with a package that
+        both need, one that nobody needs any more, and a name that the Nix store does not allow."""
+        old = {"programs": {"nano": ["common", "n-1"], "git": ["common", "g"]},
+               "files": [entry("common"), entry("n~1"), entry("g")]}
+        new = {"programs": {"git": ["common", "g2"]}, "files": [entry("common"), entry("g2")]}
+        self.assertEqual(package_lists.merged(old, new), {
+            "programs": {"nano": ["common", "n-1"], "git": ["common", "g2"]},
+            "files": [entry("common"), entry("n~1"), entry("g2")]})
+        nothing = {"programs": {}, "files": []}
+        self.assertEqual(package_lists.merged(old, nothing), old)

@@ -192,7 +192,7 @@ fn unsafe_code_stays_in_the_platform_layer() {
             continue;
         }
         let uses = source.whole.lines().filter(|line| {
-            let code = line.split("//").next().unwrap();
+            let code = without_text(line);
             code.split(|c: char| !c.is_alphanumeric() && c != '_').any(|word| word == "unsafe")
         });
         assert_eq!(uses.count(), 0, "{path} contains unsafe code");

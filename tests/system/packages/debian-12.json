@@ -35,6 +35,15 @@
   "zsh": [
    "zsh-common_5.9-4_all.deb",
    "zsh_5.9-4-2bb15_amd64.deb"
+  ],
+  "git": [
+   "perl-modules-5.36_5.36.0-7-2bdeb12u4_all.deb",
+   "libgdbm-compat4_1.23-3_amd64.deb",
+   "libperl5.36_5.36.0-7-2bdeb12u4_amd64.deb",
+   "perl_5.36.0-7-2bdeb12u4_amd64.deb",
+   "liberror-perl_0.17029-2_all.deb",
+   "git-man_2.39.5-0-2bdeb12u3_all.deb",
+   "git_2.39.5-0-2bdeb12u3_amd64.deb"
   ]
  },
  "files": [
@@ -177,6 +186,41 @@
    "address": "https://snapshot.debian.org/archive/debian/20261227T222807Z/pool/main/z/zsh/zsh_5.9-4%2bb15_amd64.deb",
    "size_bytes": 907512,
    "sha256": "8362cc8bbb530d393950522dc8a9df5a860a61227d62ff669a7524056e6289a8"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian-security/20261228T171216Z/pool/updates/main/p/perl/perl-modules-5.36_5.36.0-7%2bdeb12u4_all.deb",
+   "size_bytes": 2817356,
+   "sha256": "3ed38ffa8320e9bf7597cefa01b6a6ace4a08ccc77cdfd15ef7d8b711dea7166"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261228T171216Z/pool/main/g/gdbm/libgdbm-compat4_1.23-3_amd64.deb",
+   "size_bytes": 48156,
+   "sha256": "4af36a590b68d415a78d9238b932b6a4579f515ec8a8016597498acff5b515a4"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian-security/20261228T171216Z/pool/updates/main/p/perl/libperl5.36_5.36.0-7%2bdeb12u4_amd64.deb",
+   "size_bytes": 4207640,
+   "sha256": "ed8480b621ad574c25aea30d36194d0133ea74093756ecbe3dff157d0510ef7f"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian-security/20261228T171216Z/pool/updates/main/p/perl/perl_5.36.0-7%2bdeb12u4_amd64.deb",
+   "size_bytes": 239392,
+   "sha256": "67e7a883c5d835939638f89a750799282df243ac1446281aa92ef9e19300940b"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261228T171216Z/pool/main/libe/liberror-perl/liberror-perl_0.17029-2_all.deb",
+   "size_bytes": 29032,
+   "sha256": "5a466348531b9c38c8e5ccb18c231f27a98b9fdab61b37ea22592553de5d2ced"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261228T171216Z/pool/main/g/git/git-man_2.39.5-0%2bdeb12u3_all.deb",
+   "size_bytes": 2053236,
+   "sha256": "904dbd8dbc3db34c6780fb0abfe35816d4a90a490126ef0a055a77a0c5dcab82"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261228T171216Z/pool/main/g/git/git_2.39.5-0%2bdeb12u3_amd64.deb",
+   "size_bytes": 7264380,
+   "sha256": "637a85ddd6247fab13bdd0592f2f39aff04ce4dbf0655d3ab553ac359a38ce6f"
   }
  ]
 }

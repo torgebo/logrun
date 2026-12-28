@@ -24,7 +24,7 @@ in
     (nixos.extendModules {
       modules = [
         ({ pkgs, ... }: {
-          environment.systemPackages = with pkgs; [ nano sqlite tmux vim zsh ];
+          environment.systemPackages = with pkgs; [ git nano sqlite tmux vim zsh ];
           virtualisation.podman.enable = true;
         })
       ];

@@ -52,3 +52,21 @@ test "$status" -eq 7 || fail "the exit code differs"
 record="$(sqlite3 "$LOGRUN_STORE_PATH" 'SELECT recording, outcome, exit_code FROM runs')"
 echo "$record"
 test "$record" = "complete|exited|7" || fail "the record differs"
+
+# The emulator may not know the rule that keeps Git from starting other programs. Then the lookup must
+# not go on without it.
+repository=/tmp/repository
+git init --quiet "$repository"
+cd "$repository"
+echo text >file
+git add file
+git -c user.name=Tester -c user.email=tester@example.invalid commit --quiet --message text
+export LOGRUN_GIT_WAIT_MS_MAX=10000
+test "$(qemu-aarch64 "$program" echo text 2>&1)" = text || fail "the output in a repository differs"
+columns="lookup, problem, commit_id, modified, untracked"
+found="$(sqlite3 "$LOGRUN_STORE_PATH" "SELECT $columns FROM run_git ORDER BY run_id DESC LIMIT 1")"
+echo "$found"
+case "$found" in
+    "complete||$(git rev-parse HEAD)|0|0" | "incomplete|the system does not allow it|||") ;;
+    *) fail "the Git information is wrong" ;;
+esac

@@ -1,6 +1,7 @@
 //! One run of the tool. A single loop owns all state: it forwards output, passes on signals and
 //! hands output to the storage thread, and it never blocks except to wait for the next event.
 
+use crate::git::{self, GitInformation, Lookup};
 use crate::invocation::{self, Invocation};
 use crate::limits;
 use crate::outcome::{Ending, Outcome, STATUS_MISTAKE, StartError, status_of_signal};
@@ -34,8 +35,9 @@ pub fn main(arguments: &'static [&'static CStr]) -> ! {
         message(text);
         exit(STATUS_MISTAKE)
     };
-    let command = match invocation::parse(arguments.get(1..).unwrap_or_default()) {
-        Ok(Invocation::Run(command)) => command,
+    let invocation = invocation::parse(arguments.get(1..).unwrap_or_default());
+    let (command, is_without_git) = match invocation {
+        Ok(Invocation::Run { command, is_without_git }) => (command, is_without_git),
         Ok(Invocation::Help) => print(invocation::HELP),
         Ok(Invocation::Version) => {
             print(concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION"), "\n"))
@@ -49,12 +51,24 @@ pub fn main(arguments: &'static [&'static CStr]) -> ! {
     assert!(!command.is_empty());
     let directories = std::env::var_os("PATH").map(OsStringExt::into_vec);
     let program = Program::find(command, directories.as_deref());
+    // The signal handlers are not installed yet. A signal during the lookup ends the tool, as it
+    // would have ended the command. Afterwards, it would be taken for one that the command has
+    // received as well (004/R5).
+    let git = git::look_up(match (&was_closed, is_without_git) {
+        (Ok(_), false) => settings.git_wait_ms_max,
+        // There will be no record, or the user wants none of this in it.
+        _ => 0,
+    });
+    if is_without_git {
+        assert_eq!(git.lookup, Lookup::Off, "nobody has looked");
+    }
     let ready = was_closed.and_then(|was_closed| Ok((was_closed, Signals::install()?)));
     let (was_closed, signals) = match ready {
         Ok(ready) => ready,
         Err(error) => run_unrecorded(command[0], &program, None, error),
     };
-    let started = prepare(command, &program, &settings, was_closed)
+    let start = describe(command, &program, git);
+    let started = prepare(start, &settings, was_closed)
         .and_then(|prepared| Ok((start_command(&program, &signals, &prepared)?, prepared)));
     match started {
         Ok((start, prepared)) => {
@@ -332,7 +346,11 @@ fn connect(
     Ok((new(Some(reader), None), Some(writer)))
 }
 
-fn describe(command: &'static [&'static CStr], program: &Result<Program, StartError>) -> RunStart {
+fn describe(
+    command: &'static [&'static CStr],
+    program: &Result<Program, StartError>,
+    git: GitInformation,
+) -> RunStart {
     assert!(!command.is_empty());
     let directory = std::env::current_dir().ok().map(|path| path.into_os_string().into_vec());
     let since_epoch = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
@@ -342,24 +360,24 @@ fn describe(command: &'static [&'static CStr], program: &Result<Program, StartEr
         program_path: program.as_ref().ok().map(|program| program.full_path(directory.as_deref())),
         working_directory: directory,
         started_at_us: i64::try_from(since_epoch.as_micros()).unwrap_or(i64::MAX),
+        git,
     }
 }
 
 /// Connects both streams and starts recording.
 fn prepare(
-    command: &'static [&'static CStr],
-    program: &Result<Program, StartError>,
+    start: RunStart,
     settings: &Settings,
     was_closed: [bool; 3],
 ) -> Result<Prepared, SystemError> {
-    assert!(!command.is_empty());
+    assert!(!start.command.is_empty());
     let (stdout, stdout_end) = connect(0, was_closed[1], settings)?;
     let (stderr, stderr_end) = connect(1, was_closed[2], settings)?;
     let setup = |queue| Setup {
         queue,
         monitor: Box::leak(Box::new(Monitor::new(queue))),
         files: settings.store_path.as_deref().map(StoreFiles::new),
-        start: describe(command, program),
+        start,
         head_size_bytes_max: settings.head_size_bytes_max,
         tail_size_bytes_max: settings.tail_size_bytes_max,
         store_size_bytes_max: settings.store_size_bytes_max,

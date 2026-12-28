@@ -48,14 +48,14 @@ def parse(text, now):
     return programs, checksums
 
 
-def _ask(system, image, accounts, folder):
+def _ask(system, image, accounts, folder, programs):
     """Starts the system with access to the internet and asks its package manager."""
     guest = machine.Machine(system, image, folder, accounts, has_internet=True)
     try:
         guest.start()
         guest.wait_ready("root")
         script = (places.GUEST / FIND).read_bytes()
-        words = f"cat >/tmp/{FIND} && sh /tmp/{FIND} {' '.join(packages.PROGRAMS)}"
+        words = f"cat >/tmp/{FIND} && sh /tmp/{FIND} {' '.join(programs)}"
         answer = guest.remote.run(words, data=script, limit_s=limits.PACKAGE_LIST_S_MAX)
     finally:
         guest.end()
@@ -98,14 +98,24 @@ def _files(system, addresses, checksums):
     return files
 
 
-def update(system, now):
+def merged(old, new):
+    """The new content of a list, with everything else from the old one."""
+    programs = {**old["programs"], **new["programs"]}
+    names = {name for found in programs.values() for name in found}
+    files = {systems.read_file("list", file).file_name: file
+             for file in old["files"] + new["files"]}
+    return {"programs": programs, "files": [files[name] for name in files if name in names]}
+
+
+def update(system, now, only=None):
     accounts = prepare.access()
     image = prepare.find(system, downloads.NixStore().find(system.image), accounts)
     if image is None:
         raise packages.PackagesError(f"run tests/system/run --prepare --system {system.name} first")
     folder = running.RunningFolder(f"packages-{system.full_name}")
     try:
-        answer = _ask(system, image.image, accounts, folder.path / "machine")
+        answer = _ask(system, image.image, accounts, folder.path / "machine",
+                      [only] if only else packages.PROGRAMS)
     finally:
         folder.close()
     programs, checksums = parse(answer, now)
@@ -117,6 +127,8 @@ def update(system, now):
                   for f in files.values()],
     }
     path = packages.path_of(system)
+    if only:
+        content = merged(json.loads(path.read_text()), content)
     path.parent.mkdir(exist_ok=True)
     path.write_text(json.dumps(content, indent=1) + "\n")
     print(f"{path.relative_to(places.PROJECT)}: {len(files)} packages for "
@@ -127,6 +139,7 @@ def main():
     parser = argparse.ArgumentParser(prog="tests/system/update_packages")
     parser.add_argument("name", nargs="+")
     parser.add_argument("--arch", default=os.uname().machine, choices=systems.ARCHITECTURES)
+    parser.add_argument("--program", choices=packages.PROGRAMS)
     options = parser.parse_args()
     now = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     try:
@@ -134,7 +147,7 @@ def main():
             if system.image is None:
                 print(f"{system.name} takes its programs from nixos.nix")
                 continue
-            update(system, now)
+            update(system, now, options.program)
     except (packages.PackagesError, systems.SystemsError, downloads.DownloadError,
             machine.NotStarted) as error:
         sys.exit(str(error))

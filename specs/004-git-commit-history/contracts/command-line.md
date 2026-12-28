@@ -1,6 +1,6 @@
 # Contract: Command Line
 
-How `logrun` is called once it can leave out Git information. When this feature is finished, this is also in
+How `logrun` is called, with the flag that leaves out Git information. This is also in
 [cli.md](../../001-command-capture/contracts/cli.md) and in the README.
 
 ## Usage

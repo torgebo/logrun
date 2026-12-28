@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{LOGRUN, Place, User, require, run, text, wait};
+use common::{LOGRUN, Place, Repository, User, require, run, text, wait};
 use logrun::platform::database::Access;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -145,19 +145,31 @@ fn a_full_disk_does_not_stop_the_command() {
 /// works, to 24, where everything fits.
 #[test]
 fn few_open_files_do_not_stop_the_command() {
-    let mut recorded = Vec::new();
+    let (mut recorded, mut examined) = (Vec::new(), Vec::new());
+    let folder = Place::new("open-files");
+    let repository = Repository::new(&folder, "repository");
     for limit in 4..=24 {
         let place = Place::new(&format!("open-files-{limit}"));
         let script = format!("ulimit -n {limit}; exec {LOGRUN} \"$@\"");
         // Without redirections, for which the shell would need more files.
         let command = ["sh", "-c", &script, "sh", "sh", "-c", "echo out; exit 4"];
-        let output = run(place.command(command[0]).args(&command[1..]));
+        let mut command_line = place.command(command[0]);
+        command_line.args(&command[1..]).current_dir(&repository.directory);
+        let output = run(command_line.env("LOGRUN_GIT_WAIT_MS_MAX", "10000"));
         assert_eq!(text(&output.stdout), "out\n", "with {limit}: {output:?}");
         assert_eq!(output.status.code(), Some(4), "with {limit}: {output:?}");
         let warnings: Vec<String> = text(&output.stderr).lines().map(str::to_owned).collect();
         if warnings.is_empty() {
             place.record().assert_exited(4);
             recorded.push(limit);
+            let record = place.last_git_record();
+            match record.problem.as_deref() {
+                None => assert_eq!((record.modified, record.untracked), (Some(false), Some(false))),
+                Some(problem) => assert_eq!(problem, "the system does not allow it"),
+            }
+            if record.lookup == "complete" {
+                examined.push(limit);
+            }
         } else {
             assert_eq!(warnings.len(), 1, "with {limit}: {warnings:?}");
             assert!(warnings[0].starts_with(NOT_RECORDED), "with {limit}: {warnings:?}");
@@ -167,6 +179,8 @@ fn few_open_files_do_not_stop_the_command() {
     }
     let first = *recorded.first().expect("24 files are enough");
     assert_eq!(recorded, (first..=24).collect::<Vec<_>>(), "more files are never worse");
+    let first = *examined.first().expect("24 files are enough for Git too");
+    assert_eq!(examined, (first..=24).collect::<Vec<_>>(), "more files are never worse");
 }
 
 /// Goal: FR-019: nobody else can read the store, whatever the user's settings are. Method: look at
@@ -430,8 +444,12 @@ mod injected {
     /// More calls of one kind than a short run makes.
     const CALLS_MAX: u32 = 60;
 
+    /// Looking up Git information needs calls of its own, which would change the count of the others.
+    /// Their failures have tests of their own.
+    const NO_GIT: (&str, &str) = ("LOGRUN_GIT_WAIT_MS_MAX", "0");
+
     fn with_fault(place: &Place, fault: &str) -> Output {
-        run(place.logrun(&COMMAND).env("LOGRUN_FAULT", fault))
+        run(place.logrun(&COMMAND).env("LOGRUN_FAULT", fault).env(NO_GIT.0, NO_GIT.1))
     }
 
     /// Goal: SC-006 for every single call: whichever one fails, the command is not affected, and
@@ -462,9 +480,9 @@ mod injected {
                     let place = Place::new(&format!("every-{kind}-{code}"));
                     let folders = [folder_with_shell(&place, "a"), folder_with_shell(&place, "b")];
                     let folders = std::env::join_paths(folders).unwrap();
-                    // Existing stores and new ones take different paths.
-                    for is_new in [true, false] {
-                        sweep(&place, &folders, kind, code, is_new);
+                    // Existing stores, new ones and those of earlier versions take different paths.
+                    for state in [StoreState::New, StoreState::Earlier, StoreState::Existing] {
+                        sweep(&place, &folders, kind, code, state);
                     }
                 });
             }
@@ -479,7 +497,17 @@ mod injected {
         folder
     }
 
-    fn sweep(place: &Place, folders: &OsStr, kind: &str, code: i32, is_new: bool) {
+    /// What each run of a sweep finds.
+    #[derive(Clone, Copy, Eq, PartialEq)]
+    enum StoreState {
+        New,
+        /// Without the table for Git information.
+        Earlier,
+        Existing,
+    }
+
+    fn sweep(place: &Place, folders: &OsStr, kind: &str, code: i32, state: StoreState) {
+        let is_new = state == StoreState::New;
         let mut quiet = 0;
         for number in 1..CALLS_MAX {
             if is_new {
@@ -490,13 +518,20 @@ mod injected {
                 true => place.number("SELECT count(*) FROM runs WHERE recording = 'complete'"),
                 false => 0,
             };
+            if state == StoreState::Earlier {
+                place.execute("DROP TABLE IF EXISTS run_git");
+            }
             let before = if is_new { 0 } else { count() };
             let mut command = place.logrun(&COMMAND);
-            let output = run(command.env("LOGRUN_FAULT", &fault).env("PATH", folders));
+            command.env("PATH", folders).env(NO_GIT.0, NO_GIT.1);
+            let output = run(command.env("LOGRUN_FAULT", &fault));
             let warnings = warnings(&output);
             assert!(warnings.len() <= 1, "{fault}: {warnings:?}");
             if warnings.is_empty() {
                 assert_eq!(count(), before + 1, "{fault}: no record and no warning");
+                let rows =
+                    "SELECT count(*) FROM run_git WHERE run_id = (SELECT max(run_id) FROM runs)";
+                assert_eq!(place.number(rows), 1, "{fault}: no Git information");
                 quiet += 1;
             }
             // After several runs without an effect, there are no more calls of this kind.
@@ -505,6 +540,89 @@ mod injected {
             }
         }
         panic!("{kind} has more than {CALLS_MAX} calls");
+    }
+
+    /// Goal: 004/FR-007: if the system refuses what the lookup needs, the record says so, and there
+    /// is no message. Method: let the calls fail that only the lookup makes, and its own pipe.
+    #[test]
+    fn a_refused_lookup_is_recorded_as_such() {
+        let place = Place::new("lookup-refused");
+        let repository = Repository::new(&place, "repository");
+        for fault in ["fork:1:11", "rule:1:22", "rule:2:22", "pipe:1:24"] {
+            let mut command = repository.logrun(&COMMAND);
+            command.env("LOGRUN_GIT_WAIT_MS_MAX", "10000");
+            let output = run(command.env("LOGRUN_FAULT", fault));
+            assert_eq!(warnings(&output), [""; 0], "{fault}");
+            let record = place.last_git_record();
+            assert_eq!(record.lookup, "incomplete", "{fault}");
+            assert_eq!(record.problem.as_deref(), Some("the system does not allow it"), "{fault}");
+            assert_eq!((record.commit, record.modified, record.untracked), (None, None, None));
+            assert_eq!(place.records().pop().unwrap().recording, "complete", "{fault}");
+        }
+    }
+
+    /// Goal: the same for every call that the tool and its helper make during the lookup: the
+    /// command is not affected, and the record never says something wrong about the repository.
+    /// Method: let the first, second, third... call of each kind fail, as above, up to the last one
+    /// of the lookup. The helper counts on from the same number as the tool, so that some faults hit
+    /// both. Only the first three reads belong to the lookup for certain, one for each message and
+    /// one for the end. Later ones are those of pipes inside the tool, which never fail in reality.
+    /// The shell is in two folders, so that it is found even if one search fails.
+    #[test]
+    fn every_failure_during_the_lookup_is_harmless() {
+        let cases = [
+            ("control", libc::EIO, 40),
+            ("fork", libc::EAGAIN, 5),
+            ("open", libc::EMFILE, 5),
+            ("pipe", libc::EMFILE, 10),
+            ("poll", libc::EINVAL, 8),
+            ("read", libc::EIO, 3),
+            ("rule", libc::EINVAL, 5),
+        ];
+        std::thread::scope(|scope| {
+            for (kind, code, calls) in cases {
+                scope.spawn(move || sweep_lookup(kind, code, calls));
+            }
+        });
+    }
+
+    fn sweep_lookup(kind: &str, code: i32, calls: u32) {
+        const EXPECTED: [&str; 3] =
+            ["the system does not allow it", "git failed", "the lookup ended unexpectedly"];
+        let place = Place::new(&format!("lookup-{kind}"));
+        let repository = Repository::new(&place, "repository");
+        let folders = format!(
+            "{}:{}",
+            std::env::var("PATH").unwrap(),
+            folder_with_shell(&place, "second").display()
+        );
+        let mut effects = 0;
+        for number in 1..=calls {
+            let fault = format!("{kind}:{number}:{code}");
+            let mut command = repository.logrun(&COMMAND);
+            command.env("LOGRUN_GIT_WAIT_MS_MAX", "10000").env("PATH", &folders);
+            let output = run(command.env("LOGRUN_FAULT", &fault));
+            assert_eq!(output.status.code(), Some(4), "{fault}: {output:?}");
+            let warnings = warnings(&output);
+            assert!(warnings.len() <= 1, "{fault}: {warnings:?}");
+            if !warnings.is_empty() {
+                effects += 1;
+                continue;
+            }
+            let record = place.last_git_record();
+            match record.problem.as_deref() {
+                None => {
+                    assert_eq!(record.lookup, "complete", "{fault}");
+                    assert_eq!((record.modified, record.untracked), (Some(false), Some(false)));
+                }
+                Some(problem) => {
+                    assert_eq!(record.lookup, "incomplete", "{fault}");
+                    assert!(EXPECTED.contains(&problem), "{fault}: {problem}");
+                    effects += 1;
+                }
+            }
+        }
+        assert!(effects > 0, "{kind}: no fault had an effect");
     }
 
     /// Goal: a program whose only folder cannot be searched is not found, as in a direct run, and
@@ -517,7 +635,8 @@ mod injected {
         for number in 1..CALLS_MAX {
             let fault = format!("control:{number}:{}", libc::EIO);
             let mut command = place.logrun(&COMMAND);
-            let output = run(command.env("LOGRUN_FAULT", &fault).env("PATH", &folder));
+            command.env("PATH", &folder).env(NO_GIT.0, NO_GIT.1);
+            let output = run(command.env("LOGRUN_FAULT", &fault));
             if output.status.code() != Some(127) {
                 assert!(warnings(&output).len() <= 1, "{fault}");
                 continue;
@@ -631,9 +750,10 @@ mod injected {
             assert_eq!(rest, "err\n");
         }
         let mut command = place.logrun(&["sh", "-c", "kill -TERM $$"]);
-        let output = run(command.env("LOGRUN_FAULT", "pipe:1:24"));
+        let output = run(command.env("LOGRUN_FAULT", "pipe:1:24").env(NO_GIT.0, NO_GIT.1));
         assert_eq!(output.status.signal(), Some(libc::SIGTERM));
-        let output = run(place.logrun(&["missing"]).env("LOGRUN_FAULT", "pipe:1:24"));
+        let mut command = place.logrun(&["missing"]);
+        let output = run(command.env("LOGRUN_FAULT", "pipe:1:24").env(NO_GIT.0, NO_GIT.1));
         assert_eq!(output.status.code(), Some(127));
         assert!(text(&output.stderr).ends_with("logrun: missing: command not found\n"));
         assert!(!place.store_path().exists());

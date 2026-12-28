@@ -28,7 +28,7 @@ called by its full path, because not every system searches this folder.
 | C04 | The disk stops for 2 seconds during a run that prints 10 MB with pauses. In a second run, it stops for 15 seconds | The runner has the confirmation of both pause and resume, and a thread of the tool waits for the disk | 2 seconds: `complete`. 15 seconds: all output arrives and the warning appears within 5 seconds of extra time, and the record is not `complete`. The tool ends with the right status within 2 seconds after the disk responds again (known limit, [research.md](../research.md), R9). In emulation, the first stop also lasts longer than 5 seconds, because every command there takes many. Then the same is expected as in the second run |
 | C05 | Three finished runs, then `sync`, then a power failure during a fourth | The identifier of the system start has changed, and a file written just before without `sync` is gone or empty | The three records are unchanged, the fourth is missing or not `complete`, and a new run is recorded |
 | C06 | Runs with a store on the system's default file system and on one in memory, 20 at once on each | The type of the file system is the expected one | 20 records on each |
-| C07 | 100 runs at once, without an existing store | There was no store, and all 100 ran at the same time | 100 records, one store |
+| C07 | 100 runs at once, without an existing store | There was no store, and all 100 ran at the same time | 100 records, one store. In emulation, each run is complete or reported as too slow |
 | C28 | Store at its size limit, then `sync`. Disk limited to 1 MB/s, three runs with 8 MiB each. Then full speed and two more runs | Writing 4 MiB directly takes more than 3 seconds | The output is held up for at most 5 seconds. The tool ends with the right status, at the latest when the save in progress is finished (known limit, [research.md](../research.md), R9). At the end, the store is within its limit |
 
 ## Processes, sessions and services
@@ -51,7 +51,7 @@ called by its full path, because not every system searches this folder.
 | C15 | `tester` and `second` both use the tool with `umask 000` | Another new file is readable by everyone | Each has a store. Reading that of the other is refused |
 | C16 | As the administrator on behalf of `tester`, and as a system account without a home folder | The effective user and the missing folder | With a home folder: a record in the store of the right user. Without: warning, no record |
 | C17 | The program to run is on a file system with `noexec` | The direct run gives status 126 | Status 126, record `not_started` |
-| C18 | In the supplier's container software with its default rules: without a terminal, and without `/dev/pts` and `/proc` | The missing folders are missing | Without a terminal: like direct. Without `/dev/pts`: warning if a terminal is needed, and the command runs |
+| C18 | In the supplier's container software with its default rules: without a terminal, without `/dev/pts` and `/proc`, and in a repository with a script in place of Git | The missing folders are missing. The script leaves a trace | Without a terminal: like direct. Without `/dev/pts`: warning if a terminal is needed, and the command runs. In the repository: Git is started, but no other program |
 | C19 | Limits of 3 to 12 open files, no further process, and 64 MiB of address space | The limit is reached: another program fails because of it | Like direct, or a warning and a run without a record. Never a crash |
 | C20 | During a run, the clock is set forward by one hour, and in a second run back by one hour | The date before and after | The duration is the one that the clock of the developer's computer shows, to one second |
 | C21 | Arguments, folder and output with bytes that are not text, with `LC_ALL` as `C`, `C.UTF-8` and unset | The bytes arrive in the direct run | The same bytes in output and record |
@@ -64,6 +64,17 @@ called by its full path, because not every system searches this folder.
 | C22 | All queries of the README, with the supplier's database client | Its version is 3.37 or newer | The results that the README describes |
 | C23 | A store from Alpine 3.25 (on Alpine: from Debian 13) is copied here and continued, then read there again. For aarch64: from x86_64 | Architecture and system of the origin are recorded in it | Old and new records are the same on both |
 | C24 | The basic scenario, C07 and 32 MiB of output on a kernel with pages of 64 KiB | `getconf PAGESIZE` gives 65536 | As with 4 KiB, with less than 64 MiB of memory |
+
+## Git repositories
+
+The supplier's Git is the witness. The tool gets more time than its default for the lookup, except in C31,
+because how long it takes on a busy test system says nothing.
+
+| ID | Action | Evidence | Expected |
+|----|--------|----------|----------|
+| C29 | Runs in a repository that is clean, then modified, with a new file, and with a change that is only added. In a submodule with changes, in a repository of `second`, in one that names programs, in a service with restricted system calls, outside of any repository, and without Git. Once with `--no-git` | Plain Git shows the same state, refuses the repository of `second`, and starts the named programs. The service manager restricts system calls, if it can | The commit and the state are those of plain Git, or the documented reason. No named program is started. The files of the repository are unchanged, also those of Git. With `--no-git`: `off`, Git is not started, and the next run has the information again |
+| C30 | A store of the version before, with 1,000 runs. Then 100 runs at once, and one more that is killed at its start | The table for Git information is missing before, and all 100 ran at the same time | All earlier runs are unchanged, and the 100 have Git information. In emulation, as in C07 |
+| C31 | Runs in a repository whose disk is stopped, in turns with and without the lookup. The store is on another disk, and the kernel's memory of files is emptied before | Another program that reads there waits for the disk | The command starts at most 110 ms later than without the lookup. Reason: `the time limit was reached`. After the disk responds again, no process is left |
 
 ## Basic scenario
 

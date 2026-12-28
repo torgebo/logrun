@@ -8,6 +8,7 @@ FILE = places.SYSTEM_TESTS / "COVERAGE.md"
 SPECIFICATIONS = {
     "001": places.PROJECT / "specs" / "001-command-capture" / "spec.md",
     "003": places.PROJECT / "specs" / "003-drop-glibc" / "spec.md",
+    "004": places.PROJECT / "specs" / "004-git-commit-history" / "spec.md",
 }
 # Only these requirements of spec 003 are about the program. The others are about its development.
 LAST_OF_003 = 9
@@ -26,6 +27,17 @@ NOT_CHECKED = {
     "003/FR-005": "A check of the build, not of the running program. `tests/portability.rs`.",
     "003/FR-009": "The version with glibc was never published and does not start on several of the "
                   "systems. Spec 003 has checked this with 202 runs.",
+    "004/FR-004": "The order of the steps does not depend on the system. `tests/git.rs`.",
+    "004/FR-006": "What is recorded does not depend on the system. `tests/git.rs` searches the "
+                  "whole store.",
+    "004/FR-011": "Limits of the program itself. `tests/limits.rs` and `tests/performance.rs`.",
+    "004/FR-014": "The store is the same file on all systems. `tests/shared_store.rs`.",
+    "004/FR-018": "Reading the arguments does not depend on the system. `src/invocation.rs` and "
+                  "`tests/forwarding.rs`.",
+    "004/FR-019": "The same. `src/invocation.rs` and `tests/forwarding.rs`.",
+    "004/FR-020": "The same. `src/invocation.rs` compares all short command lines.",
+    "004/FR-021": "The documentation is the same for all systems. `tests/limits.rs` compares it "
+                  "with the program.",
 }
 
 

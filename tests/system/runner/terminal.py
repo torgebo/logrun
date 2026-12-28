@@ -17,8 +17,9 @@ _READ_BYTES = 65_536
 
 
 # The end of what a shell shows when it waits for a command: that of each supplier, for users and
-# for the administrator.
-PROMPT = r"[$#%>] *$"
+# for the administrator. After Ctrl-C and Ctrl-Z, the kernel first sends the signal and then shows
+# the key. If the system is busy just then, the prompt of the shell comes in between.
+PROMPT = r"[$#%>] *(?:\^[CZ])? *$"
 
 
 class ScreenTimeout(Exception):
@@ -178,8 +179,15 @@ class TmuxScreen(Screen):
         self._wait_for_size(columns, rows)
 
     def close(self):
+        """The server goes on for a moment after it was told to end. A new window that reaches it
+        then would fail with `server exited unexpectedly`, so its end is waited for."""
+        pauses = round(self.limit_s / limits.POLL_PAUSE_S)
         self._remote.run(f"{self._WORDS} kill-server", self._user)
         self._client.close()
+        self._remote.check(
+            "i=0; while grep -qsx 'tmux: server' /proc/[0-9]*/comm; do "
+            f"i=$((i+1)); [ $i -le {pauses} ] || exit 1; sleep {limits.POLL_PAUSE_S}; done",
+            self._user)
 
 
 class ConsoleScreen(Screen):

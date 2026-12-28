@@ -68,6 +68,7 @@ class Context:
         self.is_emulated = guest.is_emulated
         self.failures, self.evidence_seen, self.notes = [], [], []
         self._runs_seen = {}
+        self._helpers = set()
         self._part_has_evidence = False
 
     def on(self, guest):
@@ -122,9 +123,11 @@ class Context:
             self.fail("002/FR-017", text, "yes", actual or "no")
 
     def helper(self, name):
-        """Copies a file from `guest/` into the system. Returns its path there."""
+        """Copies a file from `guest/` into the system, once. Returns its path there."""
         path = f"{prepare.GUEST_FOLDER}/{name}"
-        self.remote.check(f"cat >{path}", data=(places.GUEST / name).read_bytes())
+        if name not in self._helpers:
+            self.remote.check(f"cat >{path}", data=(places.GUEST / name).read_bytes())
+            self._helpers.add(name)
         return path
 
     def line(self, words, *, tool=False, env=None, folder=None):

@@ -134,7 +134,7 @@ A developer wants to know why something failed yesterday. They open the store wi
 
 **Recording**
 
-- **FR-012**: The tool MUST create one record per run, including runs where the command could not be started. The only exceptions are storage failures (FR-021, FR-022) and runs whose output cannot be captured at all.
+- **FR-012**: The tool MUST create one record per run, including runs where the command could not be started. The only exceptions are storage failures (FR-021, FR-022), runs whose output cannot be captured at all, and runs that a signal ends before the command has been started, for example while the tool looks up Git information (spec 004).
 - **FR-013**: Each record MUST contain the command name as given to the tool, the full path of the program that ran, every argument, the working directory, start time, duration, and outcome (exit code, or signal name and number, or reason for not starting).
 - **FR-014**: Each record MUST contain the bytes of stdout and stderr, kept apart and unaltered, with the order and time at which they arrived. Documentation MUST state that the order between the two streams is approximate.
 - **FR-015**: Unless storage fails (FR-021, FR-022), the record MUST exist by the time the command's first output is forwarded, and it MUST be updated during the run. If the tool is killed while storage keeps up, at most the last second of forwarded output may be missing from what FR-016 requires it to keep. If storage hangs at that moment, up to 8 MiB of forwarded output may be missing.

@@ -39,7 +39,8 @@ Before that, the tool looks for `.git` or `HEAD` in the working directory and th
 there is neither, and no variable such as `GIT_DIR` points elsewhere, there is no repository and Git is
 not started.
 
-**Measured** (median, with everything around it, for example starting the helper process):
+**Measured** with the prototype (median, with everything around it, for example starting the helper
+process). The times of the finished program are in [plan.md](./plan.md#resource-estimates-principle-i):
 
 | Tracked files | Commit | Commit and state | Slowest of 60 to 200 |
 |---------------|--------|------------------|----------------------|
@@ -129,7 +130,12 @@ ends the helper with SIGKILL and starts the command.
 **Details**:
 
 - The helper has `/dev/null` as stdin, stdout and stderr and closes all other files. A helper that hangs
-  therefore cannot keep a pipe or lock of the user open.
+  therefore cannot keep a pipe or lock of the user open. Without `/dev/null`, there is no helper.
+- All other files are closed with `close_range`. It exists since Linux 5.9. If it fails, the helper closes
+  each number up to the limit for open files, at most 65,536. A file with a higher number stays open until
+  the helper ends, which matters only on an old kernel, with such a file, and if the disk hangs.
+- After SIGKILL, the tool waits at most 5 ms for the end of the helper. The command may start 10 ms after
+  the limit, so the other half is left for everything else.
 - Git ends together with the helper (`PR_SET_PDEATHSIG`).
 - The helper sets SIGCHLD to its default. If it was ignored when the tool started, the end of Git could
   not be read otherwise.
@@ -208,6 +214,23 @@ there is the flag from R9.
 
 **Rationale**: The prototype has only seen Git 2.43. Its messages and options may differ in other
 versions, and only the real systems show that.
+
+**Result** (28 December 2026): Options and messages are the same in all versions tried. The packages are
+those that a system needs in addition.
+
+| System | Git | Packages |
+|--------|-----|----------|
+| Ubuntu 22.04 | 2.34.1 | contained in the system |
+| Debian 12 | 2.39.5 | 7 with 16.7 MB |
+| AlmaLinux 8 | 2.43.7 | 1 with 11.6 MB |
+| Debian 13 | 2.47.3 | 10 with 19.3 MB |
+| Alpine 3.22 | 2.49.1 | 8 with 4.7 MB |
+| AlmaLinux 10 | 2.52.1 | 1 with 5.4 MB (aarch64: 5.5 MB) |
+| Ubuntu 26.04 | 2.53.0 | contained in the system |
+| openSUSE Leap 16.1 | 2.53.1 | 2 with 6.5 MB |
+| Fedora 45 | 2.55.0 | 1 with 5.7 MB |
+| Alpine 3.25 | 2.56.1 | 10 with 5.9 MB (aarch64: 6.0 MB) |
+| NixOS 26.11 | 2.56.1 | from Nix, like its other programs |
 
 ## R9: A flag for a single run
 

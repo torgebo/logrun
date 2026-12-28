@@ -4,7 +4,8 @@ import dataclasses
 import importlib
 import typing
 
-MODULES = ("basic", "storage", "sessions", "interactive", "restricted", "stores")
+MODULES = ("basic", "storage", "sessions", "interactive", "restricted", "stores",
+           "repositories")
 
 
 @dataclasses.dataclass(frozen=True)

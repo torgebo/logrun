@@ -280,7 +280,7 @@ test system → pause → error → cache → file
 | Disk space, aarch64 in addition | About 5 GB | Images 0.7, emulator 2.2, compiler 1.7 GB (measured) |
 | Memory | 12 GB | 8 machines with 1.5 GB each (tried) |
 | First preparation | 3.5 minutes | 21 images, without the downloads (measured) |
-| Complete x86_64 run | 21 to 23 minutes | 297 tests, 8 at a time (measured 13 times). No scenario takes longer than 86 seconds |
+| Complete x86_64 run | 21 to 23 minutes, with C29 to C31 26 minutes | 297 tests, 8 at a time (measured 13 times). No scenario takes longer than 86 seconds. With C29 to C31, 330 tests (measured once, while other programs also used the computer), and the longest is C29 with 104 seconds |
 | Complete aarch64 run, emulated | 61 minutes | 55 tests, 4 at a time (measured). The longest scenario takes 12 minutes (C09 on AlmaLinux 10) |
 
 - All of this is within the limits of the specification: 30 GB of disk space, 16 GB of memory, 60
@@ -289,8 +289,8 @@ test system → pause → error → cache → file
 
 ### R15. Checking that the tests notice faults
 
-- **Decision**: Five small patches in `tests/system/broken/`, one for each fault of SC-003. A script
-  applies each to a copy of the source code, builds it, and runs the scenario that must fail.
+- **Decision**: Small patches in `tests/system/broken/`, one for each fault of SC-003, and two for
+  Git information. A script applies each to a copy of the source code, builds it, and runs the scenario that must fail.
 - **Rationale**: Such a program differs from the real one only in the fault. A patch that no longer fits
   the source code is reported, so the check cannot pass by accident.
 
@@ -400,6 +400,40 @@ The same setup description and the same scenarios worked without changes.
     start. Afterwards it runs as always, and the image stays as the supplier made it. No test system has
     disks that need it earlier. Without it, the start went well even with the process that ignores the
     signal. A longer limit would only have hidden the delay.
+- **Two assumptions of the runner about terminals were wrong**, which showed once each on 28 December 2026,
+  both without a fault of `logrun`:
+  - C12 failed on Debian 12 with `server exited unexpectedly`. The runner had told the server of `tmux` to
+    end and opened the next window at once. The new window then sometimes reaches the old server, which
+    is still there for a moment. On the developer's computer, 32 of 150 windows failed in this way, and
+    none of 150 after waiting for the end of the server. The runner now waits for it.
+  - C13 failed on Debian 13 in a direct run, because the prompt was not at the end of the screen, which
+    showed `$ ^C`. The kernel first sends the signal and then shows the key, so the shell can be faster if
+    the virtual machine loses its processor in between. In 400 attempts on the developer's computer, this
+    did not happen. The runner now accepts a prompt followed by `^C` or `^Z`.
+- **100 runs at once are too slow in emulation for the time limits of the tool**, so C07 and C30 do not
+  judge these limits there (FR-013). They still check that each run is either complete or reported with one
+  of the two time limits as the reason, and that no record is wrong. C30 lacked this rule and failed in its
+  first emulated run. To see whether the new version is to blame, both versions got the same small share of
+  one processor on the developer's computer, one trial each:
+
+  | Share | Before Git information | With it | With `--no-git` |
+  |-------|------------------------|---------|-----------------|
+  | 10% and more | 100 complete | 100 | 100 |
+  | 5% | 88 | 85 | 100 |
+  | 3% | 64 | 58 | 58 |
+  | 2% | 52 | 30 | 35 |
+  | 1.5% | 69 | 14 | 83 |
+
+  - Below 10%, both versions reach the time limits, and the numbers vary a lot. With so little processor
+    time, the 100 calls of Git cost records as well.
+  - In the emulated systems, 81 and 79 of 100 runs reached a time limit in C07, which does not use Git, and
+    83 in C30 on both. So the lookup is not what matters there.
+  - In all groups, every run was complete or reported. After 60 seconds of waiting for a single lock, the
+    message names no time. The version before does the same.
+  - Up to 7 of 100 runs had a complete record **and** a warning that it is incomplete, in both versions:
+    the last save succeeded just as the tool gave up. All 1,636 complete records of this comparison were
+    right, also the 19 with a warning, so only the warning is too cautious. The rule of C07 counted such
+    a run twice, which is corrected.
 
 ### Settings that worked
 

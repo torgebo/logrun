@@ -1,4 +1,5 @@
 import re
+import shlex
 import subprocess
 
 from runner import limits, terminal
@@ -23,7 +24,8 @@ class ProcessScreenTest(RunnerTest):
         screen.type("echo begin-$((40 + 2)); sleep 60\n")
         screen.expect("begin-42")
         screen.type("\x03")
-        screen.expect(r"\^C\s+\S* *$")
+        screen.expect(r"\^C")
+        screen.wait_for_prompt()
         screen.type("echo end-$((40 + 3))\n")
         screen.expect("end-43", limit_s=10)
 
@@ -61,6 +63,16 @@ class ProcessScreenTest(RunnerTest):
         screen.wait_for_prompt()
         screen.type("echo word-$((40 + 2))\n")
         screen.expect("word-42", limit_s=10)
+
+    def test_a_key_can_appear_after_the_prompt(self):
+        """Goal: a shell is ready even if the system shows Ctrl-C or Ctrl-Z only after its prompt.
+        It sends the signal first. Method: programs that print both, and one without a prompt."""
+        for shown in ("$ ", "$ ^C", "# ^Z", "user@tested:~> ^C"):
+            screen = self.screen("sh", "-c", f"printf %s {shlex.quote(shown)}; sleep 20")
+            screen.wait_for_prompt()
+        screen = self.screen("sh", "-c", "printf %s 'text ^C'; sleep 20")
+        with self.assertRaises(terminal.ScreenTimeout):
+            screen.expect(terminal.PROMPT, 0.5)
 
     def test_a_step_waits_for_the_program(self):
         """Goal: a screen is compared when the program is done, not in the middle of a pause.

@@ -34,6 +34,9 @@
   ],
   "zsh": [
    "zsh-5.5.1-10.el8.x86_64.rpm"
+  ],
+  "git": [
+   "git-core-2.43.7-2.el8_10.x86_64.rpm"
   ]
  },
  "files": [
@@ -161,6 +164,11 @@
    "address": "https://repo.almalinux.org/almalinux/8.10/BaseOS/x86_64/os/Packages/zsh-5.5.1-10.el8.x86_64.rpm",
    "size_bytes": 3035264,
    "sha256": "92c62366af98b739bdd17dec5c383ed4a6e46b775c12ced13e37c8c7eb42eb3f"
+  },
+  {
+   "address": "https://repo.almalinux.org/almalinux/8.10/AppStream/x86_64/os/Packages/git-core-2.43.7-2.el8_10.x86_64.rpm",
+   "size_bytes": 11631492,
+   "sha256": "354f41a774fa27dfe98d67273300815f6d8ef28fe36bc49259fa1bf80a177d9f"
   }
  ]
 }

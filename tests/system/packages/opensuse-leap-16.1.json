@@ -31,6 +31,10 @@
   ],
   "zsh": [
    "zsh-5.9-160100.2.1.x86_64.rpm"
+  ],
+  "git": [
+   "git-core-2.53.1-160100.1.1.x86_64.rpm",
+   "libsha1detectcoll1-1.0.3-160100.2.1.x86_64.rpm"
   ]
  },
  "files": [
@@ -143,6 +147,16 @@
    "address": "https://cdn.opensuse.org/distribution/leap/16.1/repo/oss/x86_64/zsh-5.9-160100.2.1.x86_64.rpm",
    "size_bytes": 3539046,
    "sha256": "8d562fa346037363d721cfc18dfa9816078c81cc38f35acac3e11f9b95af206d"
+  },
+  {
+   "address": "https://cdn.opensuse.org/distribution/leap/16.1/repo/oss/x86_64/git-core-2.53.1-160100.1.1.x86_64.rpm",
+   "size_bytes": 6519308,
+   "sha256": "b62f4cb34a5188ea16ff4e666484b8bda864495a4022eb907ebd2f4ee98eb589"
+  },
+  {
+   "address": "https://cdn.opensuse.org/distribution/leap/16.1/repo/oss/x86_64/libsha1detectcoll1-1.0.3-160100.2.1.x86_64.rpm",
+   "size_bytes": 25141,
+   "sha256": "382cec26ebc6cfb7e59990fc6b1474e0abfa2d555dfe2f4af3cef64cf36058a8"
   }
  ]
 }

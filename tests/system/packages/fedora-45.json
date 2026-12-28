@@ -9,6 +9,9 @@
   ],
   "zsh": [
    "zsh-5.9.2-3.fc45.x86_64.rpm"
+  ],
+  "git": [
+   "git-core-2.55.0-2.fc45.x86_64.rpm"
   ]
  },
  "files": [
@@ -31,6 +34,11 @@
    "address": "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Everything/x86_64/os/Packages/z/zsh-5.9.2-3.fc45.x86_64.rpm",
    "size_bytes": 3539066,
    "sha256": "5d35a272551a5b188e1452a81f8f76c882b2ccea2e6ffbbbbb32079afbc946a5"
+  },
+  {
+   "address": "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Everything/x86_64/os/Packages/g/git-core-2.55.0-2.fc45.x86_64.rpm",
+   "size_bytes": 5726494,
+   "sha256": "bd13ae1e4152ccd8f5417ddf31c386c0ed536a184d8f4b44fdc54455e427fa82"
   }
  ]
 }

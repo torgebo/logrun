@@ -3,7 +3,8 @@
 
 mod common;
 
-use common::{ALL_SHOWN, LOGRUN, Place, User, exists, require, run, text, wait, wait_until};
+use common::{ALL_SHOWN, LOGRUN, Place, Repository, User};
+use common::{exists, processes_in, require, run, text, wait, wait_until};
 use logrun::platform::command::send_signal;
 use logrun::platform::database::Access;
 use logrun::platform::system::signal_name;
@@ -101,13 +102,14 @@ fn timers_from_before_the_start_end_the_command() {
 
 /// Goal: a signal is never lost, no matter how early it arrives. Method: send SIGTERM at different
 /// moments right after the start, until several signals have come before and after the command's
-/// start.
+/// start. Looking up Git information would take most of this time, so it has a test of its own.
 #[test]
 fn early_signals_are_not_lost() {
     let place = Place::new("early");
     run(&mut place.logrun(&["true"]));
     for number in 0..60_u32 {
-        let mut tool = place.logrun(&["sleep", "20"]).spawn().unwrap();
+        let mut command = place.logrun(&["sleep", "20"]);
+        let mut tool = command.env("LOGRUN_GIT_WAIT_MS_MAX", "0").spawn().unwrap();
         std::thread::sleep(Duration::from_micros(u64::from(number) * 100));
         send_signal(tool.id().cast_signed(), libc::SIGTERM).unwrap();
         let start = Instant::now();
@@ -407,9 +409,10 @@ block, size = 0, ctypes.c_size_t(8)
 assert call(ctypes.c_long(number), block, ctypes.byref(mask), None, size) == 0
 os.execvp(sys.argv[1], sys.argv[1:])";
     let place = Place::new("blocked");
+    let repository = Repository::new(&place, "repository");
     let command = ["grep", "SigBlk", "/proc/self/status"];
     let start_blocked = |arguments: &[&str]| {
-        let mut python = place.command("python3");
+        let mut python = repository.command("python3");
         python.args(["-c", BLOCK]).args(arguments);
         python
     };
@@ -423,9 +426,110 @@ os.execvp(sys.argv[1], sys.argv[1:])";
     place.record().assert_exited(0);
     if cfg!(feature = "fault_injection") {
         for fault in ["pipe:1:24", "pipe:2:24"] {
-            let output = run(start_blocked(&through_tool).env("LOGRUN_FAULT", fault));
+            let mut command = start_blocked(&through_tool);
+            command.env("LOGRUN_GIT_WAIT_MS_MAX", "0");
+            let output = run(command.env("LOGRUN_FAULT", fault));
             assert_eq!(text(&output.stdout), expected, "{fault}");
             assert!(text(&output.stderr).contains("output cannot be captured"), "{fault}");
         }
     }
+}
+
+/// Waits until the lookup of Git information hangs. The tool, the helper and Git are in the folder.
+fn wait_for_lookup(repository: &Repository<'_>) {
+    let is_git = |process: &i32| {
+        let name = std::fs::read_to_string(format!("/proc/{process}/comm"));
+        name.is_ok_and(|name| name == "git\n")
+    };
+    wait_until("the start of Git", || processes_in(&repository.directory).iter().any(is_git));
+}
+
+fn wait_for_end_of_lookup(repository: &Repository<'_>) {
+    wait_until("the end of all processes", || processes_in(&repository.directory).is_empty());
+}
+
+/// Goal: while the tool looks up Git information, signals end it as they would have ended the
+/// command: by the same signal, without starting the command, without a record, and with nothing left
+/// behind (004/FR-007). Method: let Git wait forever, and send each signal to the tool alone.
+#[test]
+fn signals_end_the_lookup() {
+    let place = Place::in_memory("lookup-ended");
+    let repository = Repository::new(&place, "repository");
+    repository.block(".git/config");
+    for (signal, name) in SIGNALS {
+        let mut command = repository.logrun(&["touch", "started"]);
+        command.env("LOGRUN_GIT_WAIT_MS_MAX", "10000").stderr(Stdio::piped());
+        let mut tool = command.spawn().unwrap();
+        wait_for_lookup(&repository);
+        send_signal(tool.id().cast_signed(), signal).unwrap();
+        assert_eq!(wait(&mut tool).signal(), Some(signal), "{name}");
+        assert!(tool.wait_with_output().unwrap().stderr.is_empty(), "{name}");
+        wait_for_end_of_lookup(&repository);
+        assert!(!repository.directory.join("started").exists(), "{name}");
+        assert!(!place.store_path().exists(), "{name}: there is a store");
+    }
+}
+
+/// Goal: the same with the keys of a terminal. Ctrl-C ends the lookup. Ctrl-Z suspends it, and after
+/// `fg`, the run goes on. Method: press them in a shell while Git waits forever.
+#[test]
+fn keys_reach_the_lookup() {
+    let place = Place::in_memory("lookup-keys");
+    let repository = Repository::new(&place, "repository");
+    repository.block(".git/config");
+    let folder = repository.directory.to_str().unwrap();
+    let mut user = User::start_in_shell(&place, "--version");
+    user.wait_for("<0>");
+    user.press(format!("cd '{folder}'; export LOGRUN_GIT_WAIT_MS_MAX=2000\n").as_bytes());
+    user.screen.clear();
+    user.press(format!("{LOGRUN} echo sta''rted\n").as_bytes());
+    wait_for_lookup(&repository);
+    user.press(b"\x03");
+    user.wait_for("<130>");
+    assert!(!user.shows("started"), "{}", user.screen_text());
+    assert!(!place.store_path().exists());
+    user.screen.clear();
+    user.press(format!("{LOGRUN} echo sta''rted\n").as_bytes());
+    wait_for_lookup(&repository);
+    user.press(b"\x1a");
+    user.wait_for("Stopped");
+    user.wait_for("<148>");
+    // The shell itself is in the folder too.
+    let others = processes_in(&repository.directory);
+    let states = others.iter().filter(|process| **process != user.process());
+    assert!(states.clone().count() >= 3, "the tool, the helper and Git");
+    assert!(states.map(|process| process_state(*process)).all(|state| state == Some('T')));
+    user.screen.clear();
+    user.press(b"fg\n");
+    user.wait_for("started");
+    user.wait_for("<0>");
+    user.press(b"exit\n");
+    user.end();
+    wait_for_end_of_lookup(&repository);
+    place.record().assert_exited(0);
+    assert_eq!(place.last_git_record().problem.as_deref(), Some("the time limit was reached"));
+}
+
+/// Goal: the lookup also works if the end of processes is ignored when the tool starts, and changes
+/// nothing for the command, which finds the default then (a known limit). Method: ignore SIGCHLD, and
+/// compare a run with the lookup to one without.
+#[test]
+fn an_ignored_end_of_processes_is_no_obstacle() {
+    const IGNORE: &str = "import os, signal, sys
+signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+os.execvp(sys.argv[1], sys.argv[1:])";
+    let place = Place::new("lookup-ignored");
+    let repository = Repository::new(&place, "repository");
+    let command = ["grep", "SigIgn", "/proc/self/status"];
+    let start = |limit_ms: &str| {
+        let mut python = repository.command("python3");
+        python.args(["-c", IGNORE, LOGRUN]).args(command);
+        run(python.env("LOGRUN_GIT_WAIT_MS_MAX", limit_ms))
+    };
+    let (without, output) = (start("0"), start("10000"));
+    assert!(text(&without.stdout).starts_with("SigIgn:"), "{without:?}");
+    assert_eq!((output.status, &output.stdout), (without.status, &without.stdout));
+    assert_eq!(text(&output.stderr), "");
+    let record = place.last_git_record();
+    assert_eq!((record.lookup.as_str(), record.modified), ("complete", Some(false)));
 }

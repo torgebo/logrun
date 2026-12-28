@@ -29,6 +29,9 @@
   ],
   "zsh": [
    "zsh-5.9-15.el10.x86_64.rpm"
+  ],
+  "git": [
+   "git-core-2.52.1-1.el10_3.x86_64.rpm"
   ]
  },
  "files": [
@@ -131,6 +134,11 @@
    "address": "https://repo.almalinux.org/almalinux/10.3/BaseOS/x86_64/os/Packages/zsh-5.9-15.el10.x86_64.rpm",
    "size_bytes": 3497755,
    "sha256": "59224c7e2e89b56408d892ad5ab15446536bb342bfd7afc379897ff2accc33e1"
+  },
+  {
+   "address": "https://repo.almalinux.org/almalinux/10.3/AppStream/x86_64/os/Packages/git-core-2.52.1-1.el10_3.x86_64.rpm",
+   "size_bytes": 5372323,
+   "sha256": "69a9d7fe4d04588027e68248821199b7449ea8b4952bf8cb0ef9ec814b18e98d"
   }
  ]
 }

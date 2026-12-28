@@ -142,7 +142,7 @@ tests/
     │       └── stores.py        # C22 to C24
     ├── guest/                   # Run in the test system: facts, outcome of a command, signals
     ├── self_tests/test_*.py     # Tests of the runner, one file per module
-    ├── broken/*.patch           # Five faults for SC-003
+    ├── broken/*.patch           # Seven faults for SC-003
     └── COVERAGE.md              # Created by the runner
 README.md                        # Tested systems, use of the system tests, known limit (R9)
 specs/001-command-capture/

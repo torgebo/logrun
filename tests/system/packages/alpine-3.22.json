@@ -47,6 +47,16 @@
    "nvme-cli-zsh-completion-2.14-r0.apk",
    "openrc-zsh-completion-0.62.6-r0.apk",
    "zsh-5.9-r5.apk"
+  ],
+  "git": [
+   "brotli-libs-1.1.1-r0.apk",
+   "c-ares-1.34.9-r0.apk",
+   "git-2.49.1-r0.apk",
+   "git-init-template-2.49.1-r0.apk",
+   "libcurl-8.14.1-r4.apk",
+   "libpsl-0.21.5-r3.apk",
+   "nghttp2-libs-1.69.0-r0.apk",
+   "pcre2-10.46-r1.apk"
   ]
  },
  "files": [
@@ -239,6 +249,41 @@
    "address": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/zsh-5.9-r5.apk",
    "size_bytes": 1590101,
    "sha256": "38311a5bf97dd20b6c25816a44637b3113782b326d973772bd93043139092861"
+  },
+  {
+   "address": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/brotli-libs-1.1.1-r0.apk",
+   "size_bytes": 414571,
+   "sha256": "9e52618457762f65bf273f42d71db8084633a1e9d938ff2611015ba20d44a8cf"
+  },
+  {
+   "address": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/c-ares-1.34.9-r0.apk",
+   "size_bytes": 111865,
+   "sha256": "9b23aa07901ed64bde0be7ec544f8d2b29de80d996277dc861218c54fff8bc97"
+  },
+  {
+   "address": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/git-2.49.1-r0.apk",
+   "size_bytes": 3411448,
+   "sha256": "42f4573799ffce0c7dd4954d2247eb882eb87360dc18637930624484ecfd1c90"
+  },
+  {
+   "address": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/git-init-template-2.49.1-r0.apk",
+   "size_bytes": 10365,
+   "sha256": "b8d9dc864aa8c68e93d1cc80d069d56f1ebbed9e8bd90a5fd9a6f2d183258fcc"
+  },
+  {
+   "address": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/libcurl-8.14.1-r4.apk",
+   "size_bytes": 331304,
+   "sha256": "3887f3b2e66b513cb0f8211af6369a0ffaf87270c05ed1f18f7313eddc6b3660"
+  },
+  {
+   "address": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/libpsl-0.21.5-r3.apk",
+   "size_bytes": 54710,
+   "sha256": "1e79da4fa1364b7153b8950a363a6de0bef1d1b48d46fcb3b850cd4f233727b2"
+  },
+  {
+   "address": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/nghttp2-libs-1.69.0-r0.apk",
+   "size_bytes": 63198,
+   "sha256": "d6ee515d30d703e94b55ef9c0a02aea053313f654acbd2c655d18e3907ecb66a"
   }
  ]
 }

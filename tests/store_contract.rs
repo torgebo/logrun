@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Field, LOGRUN, Place, run, text, wait};
+use common::{Field, LOGRUN, Place, Repository, run, text, wait};
 use logrun::platform::database::Value;
 use std::ffi::OsStr;
 use std::io::Read;
@@ -11,6 +11,8 @@ use std::process::Stdio;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const CONTRACT: &str = include_str!("../specs/001-command-capture/contracts/store.sql");
+const GIT_CONTRACT: &str =
+    include_str!("../specs/004-git-commit-history/contracts/git-information.md");
 const QUICKSTART: &str = include_str!("../specs/001-command-capture/quickstart.md");
 const README: &str = include_str!("../README.md");
 
@@ -30,7 +32,7 @@ fn new_stores_follow_the_contract() {
         'sqlite_%' ORDER BY rowid";
     let tables = place.query(query, &[]);
     let names: Vec<&str> = tables.iter().map(|row| row[0].text()).collect();
-    assert_eq!(names, ["runs", "run_arguments", "run_output"]);
+    assert_eq!(names, ["runs", "run_arguments", "run_output", "run_git"]);
     for table in &tables {
         assert!(CONTRACT.contains(table[1].text()), "{table:?}");
     }
@@ -45,6 +47,47 @@ fn new_stores_follow_the_contract() {
     }
     assert_eq!(place.query("PRAGMA journal_mode", &[])[0][0].text(), "wal");
     assert_eq!(place.query("PRAGMA integrity_check", &[])[0][0].text(), "ok");
+}
+
+/// Goal: 004/FR-013: a store of an earlier version gets the table for Git information on its next
+/// use, exactly as in a new store, and keeps its layout version and its runs. Method: create a
+/// store with the earlier layout and a run, use it twice, and compare everything with a new store.
+#[test]
+fn earlier_stores_get_the_table_for_git_information() {
+    let place = Place::new("earlier");
+    place.create_earlier_store(
+        "INSERT INTO runs (command, started_at_us, recording) VALUES ('old', 7, 'complete')",
+    );
+    let new = Place::new("earlier-compared");
+    for place in [&place, &place, &new] {
+        assert!(run(&mut place.logrun(&["true"])).stderr.is_empty());
+    }
+    let schema = "SELECT type, name, sql FROM sqlite_schema ORDER BY rowid";
+    assert_eq!(place.query(schema, &[]), new.query(schema, &[]));
+    assert_eq!(place.number("PRAGMA user_version"), 1);
+    assert_eq!(place.records().len(), 3);
+    assert_eq!(place.records()[0].command.text(), "old");
+    let with_information = place.query("SELECT run_id FROM run_git ORDER BY run_id", &[]);
+    assert_eq!(with_information, [[Field::Number(2)], [Field::Number(3)]]);
+}
+
+/// Goal: 004/FR-012: Git information goes together with its run. Method: record runs with output up
+/// to the size limit of the store, and compare the runs in both tables.
+#[test]
+fn git_information_is_deleted_with_its_run() {
+    let place = Place::new("git-deleted");
+    for _ in 0..12 {
+        let mut command = place.logrun(&["head", "-c", "8M", "/dev/zero"]);
+        command.env("LOGRUN_HEAD_SIZE_MIB_MAX", "8").env("LOGRUN_TAIL_SIZE_MIB_MAX", "0");
+        // The run may wait for the disk as long as it needs.
+        command.env("LOGRUN_STORAGE_WAIT_MS_MAX", "60000");
+        let output = run(command.env("LOGRUN_STORE_SIZE_MIB_MAX", "80"));
+        assert_eq!(text(&output.stderr), "");
+    }
+    let runs = place.query("SELECT run_id FROM runs ORDER BY run_id", &[]);
+    assert!(runs.len() < 12, "old runs have been deleted");
+    assert!(!runs.is_empty());
+    assert_eq!(place.query("SELECT run_id FROM run_git ORDER BY run_id", &[]), runs);
 }
 
 /// Goal: FR-008 to FR-012 for a command that ran. Method: compare every field of the record with
@@ -146,14 +189,16 @@ fn records_exist_before_output_is_forwarded() {
     assert_eq!(place.output(1, 1), b"first\nsecond\n");
 }
 
+/// The statements that a document prints.
+fn statements(document: &str) -> Vec<String> {
+    let blocks = document.split("```sql\n").skip(1);
+    blocks.map(|block| block.split("```").next().unwrap().trim().to_owned()).collect()
+}
+
 /// The queries for users, as printed in the quickstart and in the README.
 fn documented_queries() -> [String; 2] {
-    let queries = |document: &str| -> Vec<String> {
-        let blocks = document.split("```sql\n").skip(1);
-        blocks.map(|block| block.split("```").next().unwrap().trim().to_owned()).collect()
-    };
-    let in_quickstart = queries(QUICKSTART);
-    assert_eq!(queries(README)[..2], in_quickstart);
+    let in_quickstart = statements(QUICKSTART);
+    assert_eq!(statements(README)[..2], in_quickstart);
     in_quickstart.try_into().unwrap()
 }
 
@@ -165,18 +210,80 @@ fn statements_in_the_readme_work() {
     run(&mut place.logrun(&["echo", "one"]));
     place.execute("UPDATE sqlite_sequence SET seq = 41 WHERE name = 'runs'");
     run(&mut place.logrun(&["echo", "two", "three"]));
-    let blocks: Vec<&str> = README.split("```sql\n").skip(1).collect();
-    let statements = |index: usize| blocks[index].split("```").next().unwrap().trim();
-    let arguments = place.query(statements(2).trim_end_matches(';'), &[]);
+    let statements = statements(README);
+    let arguments = place.query(statements[2].trim_end_matches(';'), &[]);
     assert_eq!(arguments.len(), 2);
     assert_eq!(arguments[1][1].text(), "three");
-    place.execute(statements(3));
+    assert!(place.git_record(42).is_some());
+    place.execute(&statements[5]);
     assert_eq!(place.record().run_id, 1);
-    for table in ["run_output", "run_arguments"] {
+    for table in ["run_output", "run_arguments", "run_git"] {
         let count = format!("SELECT count(*) FROM {table} WHERE run_id = 42");
         assert_eq!(place.number(&count), 0, "{table}");
     }
-    assert_eq!(blocks.len(), 4, "every statement is covered");
+    assert_eq!(statements.len(), 6, "every statement is covered");
+}
+
+/// Goal: 004/FR-012: runs can be found by their commit and by the state of the files, and unknown
+/// is never shown as unchanged. Method: runs on three commits with different states, one of them
+/// with a damaged index, and the queries from the README, which are those of the contract.
+#[test]
+fn runs_are_found_by_commit_with_the_documented_queries() {
+    let place = Place::new("find-commit");
+    let repository = Repository::new(&place, "repository");
+    let record = |status: &str| {
+        run(&mut repository.logrun(&["sh", "-c", status]));
+    };
+    record("exit 0"); // Run 1, on the first commit.
+    repository.write("file", "changed");
+    record("exit 2");
+    repository.commit("second");
+    let commit = repository.git(&["rev-parse", "HEAD"]);
+    record("exit 1"); // Run 3, on the second commit.
+    repository.write("new", "new");
+    record("exit 1");
+    let index = std::fs::read(repository.directory.join(".git/index")).unwrap();
+    repository.write(".git/index", "damaged");
+    record("exit 1");
+    std::fs::write(repository.directory.join(".git/index"), index).unwrap();
+    repository.commit("third");
+    record("exit 0"); // Run 6, on the third commit.
+    assert_eq!(place.git_record(5).unwrap().problem.as_deref(), Some("git failed"));
+
+    let queries = &statements(README)[3..5];
+    let in_contract = statements(GIT_CONTRACT);
+    assert_eq!(*queries, in_contract[in_contract.len() - 2..]);
+    let of_commit = queries[0].replace("4a4afad", &commit[..7]);
+    let rows = place.query(&of_commit, &[]);
+    let found: Vec<i64> = rows.iter().map(|row| row[0].number()).collect();
+    assert_eq!(found, [3, 4, 5]);
+    assert_eq!(
+        rows[1][3..],
+        [Field::Number(0), Field::Number(1), rows[1][5].clone(), Field::Number(1)]
+    );
+    assert!(rows[2][3].is_null());
+    let rows = place.query(&queries[1].replace("'make'", "'sh'"), &[]);
+    let found: Vec<i64> = rows.iter().map(|row| row[0].number()).collect();
+    assert_eq!(found, [1, 3, 6], "only on unchanged code");
+    assert_eq!((rows[1][1].text(), rows[1][3].number()), (commit.trim(), 1));
+
+    let condition = "WHERE modified = 1 OR untracked = 1";
+    assert!(README.contains(&format!("`{condition}`")));
+    let rows = place.query(&format!("SELECT run_id FROM run_git {condition}"), &[]);
+    assert_eq!(rows, [[Field::Number(2)], [Field::Number(4)]]);
+}
+
+/// Goal: users can look up every reason for unknown information. Method: compare the first column
+/// of the table in the README with the one in the contract.
+#[test]
+fn the_readme_explains_every_reason() {
+    let reasons = |document: &str| -> Vec<String> {
+        let table = document.split("| `problem` | Meaning").nth(1).unwrap();
+        let lines = table.lines().skip(2).take_while(|line| line.starts_with("| `"));
+        lines.map(|line| line.split('`').nth(1).unwrap().to_owned()).collect()
+    };
+    assert_eq!(reasons(README), reasons(GIT_CONTRACT));
+    assert_eq!(reasons(README).len(), 10);
 }
 
 /// Goal: Story 4, scenario 1: failed runs of one command can be found. Method: record runs with

@@ -22,6 +22,8 @@ pub const STORAGE_WAIT_MS_DEFAULT: u64 = 5_000;
 pub const STORAGE_WAIT_MS_MIN: u64 = 10;
 pub const STORAGE_WAIT_MS_MAX: u64 = 60_000;
 pub const OUTPUT_WAIT_MS_MAX: u64 = 24 * 60 * 60 * 1000;
+pub const GIT_WAIT_MS_DEFAULT: u64 = 100;
+pub const GIT_WAIT_MS_MAX: u64 = 10_000;
 
 // Forwarding.
 
@@ -48,6 +50,34 @@ pub const SIGNALS_PER_PASS_MAX: u32 = 64;
 pub const MESSAGE_SIZE_BYTES_MAX: usize = 1024;
 /// How long a message may wait for a full stderr.
 pub const MESSAGE_WAIT_MS_MAX: u64 = 1_000;
+
+// Looking up Git information.
+
+/// How long the tool waits for the end of a helper process that it has killed. The command starts
+/// at most 10 ms after the time limit, so this leaves the other half for a busy processor.
+pub const HELPER_END_WAIT_MS_MAX: u64 = 5;
+/// How often it looks. Most helpers end within the first few times.
+pub const HELPER_END_CHECKS_MAX: u32 = 200;
+/// Longer than any conversation with a helper, which sends a few messages.
+pub const HELPER_READS_MAX: u32 = 1_000;
+/// Each read takes more than a microsecond, so the longest time limit ends before this.
+pub const PROGRAM_READS_MAX: u32 = 10_000_000;
+pub const PROGRAM_READ_SIZE_BYTES: u64 = 64 * KIBIBYTE;
+/// Files that the helper closes one by one if the kernel cannot close all of them at once.
+pub const DESCRIPTORS_CLOSED_MAX: u32 = 65_536;
+/// Longest path that the system accepts, including the zero at its end.
+pub const PATH_SIZE_BYTES_MAX: u64 = 4 * KIBIBYTE;
+/// Folders that are searched for a repository. No path has more of them.
+pub const PARENT_FOLDERS_MAX: u64 = PATH_SIZE_BYTES_MAX / 2;
+/// Submodules, including those inside others, and the size of all of their paths.
+pub const SUBMODULES_MAX: u64 = 1_000;
+pub const SUBMODULE_PATHS_SIZE_BYTES_MAX: u64 = 256 * KIBIBYTE;
+/// Changed files that are examined one by one, because a filter would have to look at them.
+pub const DOUBTFUL_FILES_MAX: u64 = 100;
+pub const FILTERS_MAX: u64 = 100;
+/// Longest entry in an answer of Git: a few numbers and a path. A longer one is not understood.
+pub const GIT_ENTRY_SIZE_BYTES_MAX: u64 = 16 * KIBIBYTE;
+pub const GIT_MEMORY_BYTES_MAX: u64 = 1024 * MEBIBYTE;
 
 // Queue between the main loop and the storage thread.
 
@@ -121,6 +151,9 @@ const _: () = assert!(HEAD_SIZE_MIB_DEFAULT <= HEAD_SIZE_MIB_MAX);
 const _: () = assert!(TAIL_SIZE_MIB_DEFAULT <= TAIL_SIZE_MIB_MAX);
 const _: () = assert!(STORAGE_WAIT_MS_MIN <= STORAGE_WAIT_MS_DEFAULT);
 const _: () = assert!(STORAGE_WAIT_MS_DEFAULT <= STORAGE_WAIT_MS_MAX);
+const _: () = assert!(GIT_WAIT_MS_DEFAULT <= GIT_WAIT_MS_MAX);
+const _: () = assert!(HELPER_END_WAIT_MS_MAX < 10, "004/SC-003 allows 10 ms in total");
+const _: () = assert!(GIT_ENTRY_SIZE_BYTES_MAX > PATH_SIZE_BYTES_MAX, "an entry contains a path");
 const _: () = assert!(
     STORE_SIZE_MIB_DEFAULT >= 2 * (HEAD_SIZE_MIB_MAX + TAIL_SIZE_MIB_MAX) + STORE_SIZE_MIB_SPARE,
     "changing only the size of the parts always leads to valid settings"

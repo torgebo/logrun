@@ -1,0 +1,29 @@
+Git may start the programs that a repository names.
+
+Scenario: C29
+System: alpine-3.25
+Requirement: 004/FR-010
+
+--- a/src/git.rs
++++ b/src/git.rs
+@@ -550,7 +550,7 @@
+ 
+ /// Options for each run. The setting would start a program, which the system refuses. Without it,
+ /// Git does not even try.
+-const FIXED_ARGUMENTS: [&CStr; 4] = [c"git", c"--no-pager", c"-c", c"core.fsmonitor="];
++const FIXED_ARGUMENTS: [&CStr; 2] = [c"git", c"--no-pager"];
+ 
+ /// Builds the environments for Git from the variables of the tool.
+ fn environments(variables: Vec<(OsString, OsString)>) -> (Vec<CString>, Vec<CString>) {
+--- a/src/platform/helper.rs
++++ b/src/platform/helper.rs
+@@ -303,7 +303,8 @@
+         replace(number, output, 0)?;
+     }
+     system::limit_memory(limits::GIT_MEMORY_BYTES_MAX)?;
+-    system::forbid_new_processes()
++    let _ = system::forbid_new_processes;
++    Ok(())
+ }
+ 
+ /// Reads both outputs at the same time, so that a program never waits for one of them.

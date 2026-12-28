@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Ending, LOGRUN, Place, User, run, run_with_input, text};
+use common::{Ending, LOGRUN, Place, Repository, User, run, run_with_input, text};
 use std::os::unix::process::ExitStatusExt;
 
 /// A shell script in which `RUN` stands for the tool or for nothing.
@@ -82,27 +82,35 @@ const SCENARIOS: &[Scenario] = &[
     scenario("options of the command", "exec RUN echo --help -- --version"),
 ];
 
+/// Runs a script in the folder that the test has prepared.
 fn run_scenario(place: &Place, scenario: &Scenario, tool: &str) -> Ending {
     let script = scenario.script.replace("RUN", tool);
     let mut command = place.command("bash");
+    // Other tests may keep the computer busy, so the lookup of Git information may take longer.
+    command.current_dir(place.directory.join(FOLDER)).env("LOGRUN_GIT_WAIT_MS_MAX", "10000");
     run_with_input(command.args(["-c", &script]), scenario.input).into()
 }
 
-/// Goal: SC-001, no difference between a direct run and a recorded one. Method: run every scenario
-/// both ways and compare output, errors and exit status byte by byte. Every record must be complete
-/// and consistent.
-#[test]
-fn recorded_commands_behave_like_direct_ones() {
+/// Where the scenarios run, below the folder of their place.
+const FOLDER: &str = "folder";
+
+/// Runs every scenario both ways and compares output, errors and exit status byte by byte. Every
+/// record must be complete and consistent, and say the same about Git, as `lookup` and `modified`.
+/// With `off`, the tool gets the flag for that.
+fn compare_in(name: &str, prepare: fn(&Place), lookup: &str, modified: Option<i64>) {
     assert!(SCENARIOS.len() >= 30);
-    let place = Place::in_memory("scenarios");
-    let direct = Place::in_memory("scenarios-direct");
+    let tool = if lookup == "off" { format!("{LOGRUN} --no-git") } else { LOGRUN.to_owned() };
+    let place = Place::in_memory(name);
+    let direct = Place::in_memory(&format!("{name}-direct"));
+    prepare(&place);
+    prepare(&direct);
     for scenario in SCENARIOS {
         let expected = run_scenario(&direct, scenario, "");
-        let actual = run_scenario(&place, scenario, LOGRUN);
+        let actual = run_scenario(&place, scenario, &tool);
         let is_equal = replace_folder(expected, &direct) == replace_folder(actual, &place);
         if !is_equal {
             let expected = run_scenario(&direct, scenario, "");
-            let actual = run_scenario(&place, scenario, LOGRUN);
+            let actual = run_scenario(&place, scenario, &tool);
             panic!("{}:\ndirect:   {expected:?}\nrecorded: {actual:?}", scenario.name);
         }
     }
@@ -112,6 +120,58 @@ fn recorded_commands_behave_like_direct_ones() {
     let query = "SELECT count(*) FROM runs WHERE stdout_size_bytes != (SELECT
         coalesce(sum(length(bytes)), 0) FROM run_output WHERE run_id = runs.run_id AND stream = 1)";
     assert_eq!(place.number(query), 0);
+    // One scenario changes to another folder, which only the lookup notices.
+    let modified = modified.map_or("NULL".to_owned(), |modified| modified.to_string());
+    let query = format!(
+        "SELECT count(*) FROM runs JOIN run_git USING (run_id)
+        WHERE lookup != '{lookup}' OR modified IS NOT {modified}"
+    );
+    assert_eq!(place.number(&query), i64::from(["complete", "incomplete"].contains(&lookup)));
+}
+
+fn create_folder(place: &Place) {
+    std::fs::create_dir(place.directory.join(FOLDER)).unwrap();
+}
+
+/// Goal: SC-001, no difference between a direct run and a recorded one. Method: run every scenario
+/// in a folder outside of any repository.
+#[test]
+fn recorded_commands_behave_like_direct_ones() {
+    compare_in("scenarios", create_folder, "no_repository", None);
+}
+
+/// Goal: 004/SC-002: looking up Git information changes nothing. Method: the same in a repository
+/// without changes.
+#[test]
+fn commands_in_a_clean_repository_behave_the_same() {
+    let prepare = |place: &Place| drop(Repository::new(place, FOLDER));
+    compare_in("scenarios-clean", prepare, "complete", Some(0));
+}
+
+/// Goal: the same with something to report. Method: a repository with a changed and a new file.
+#[test]
+fn commands_in_a_changed_repository_behave_the_same() {
+    let prepare = |place: &Place| {
+        let repository = Repository::new(place, FOLDER);
+        repository.write("a", "changed\n");
+        repository.write("new", "x");
+    };
+    compare_in("scenarios-changed", prepare, "complete", Some(1));
+}
+
+/// Goal: the same if Git fails. Method: a repository with a damaged index.
+#[test]
+fn commands_in_a_damaged_repository_behave_the_same() {
+    let prepare = |place: &Place| Repository::new(place, FOLDER).write(".git/index", "damaged");
+    compare_in("scenarios-damaged", prepare, "incomplete", None);
+}
+
+/// Goal: the flag `--no-git` changes nothing either, apart from the lookup (004/FR-017). Method: the
+/// same in a repository with changes.
+#[test]
+fn commands_with_the_flag_behave_the_same() {
+    let prepare = |place: &Place| Repository::new(place, FOLDER).write("a", "changed\n");
+    compare_in("scenarios-flag", prepare, "off", None);
 }
 
 /// Both runs have a folder of their own, whose name shows up in their environment.
@@ -192,6 +252,11 @@ fn the_tool_reports_its_own_problems() {
         (&[], 125, "logrun: no command given; see 'logrun --help'\n"),
         (&["--"], 125, "logrun: no command given; see 'logrun --help'\n"),
         (&["--unknown"], 125, "logrun: unknown option '--unknown'; see 'logrun --help'\n"),
+        (&["--no-git"], 125, "logrun: no command given; see 'logrun --help'\n"),
+        (&["--no-git", "--"], 125, "logrun: no command given; see 'logrun --help'\n"),
+        (&["--no-gti", "ls"], 125, "logrun: unknown option '--no-gti'; see 'logrun --help'\n"),
+        (&["--no-git=1", "ls"], 125, "logrun: unknown option '--no-git=1'; see 'logrun --help'\n"),
+        (&["--no-git", "-x", "ls"], 125, "logrun: unknown option '-x'; see 'logrun --help'\n"),
         (&["no-such-command"], 127, "logrun: no-such-command: command not found\n"),
         (&["./missing"], 127, "logrun: ./missing: command not found\n"),
         (&["/etc/passwd"], 126, "logrun: /etc/passwd: cannot be executed: Permission denied\n"),
@@ -233,8 +298,8 @@ fn messages_are_cut_after_1_kib() {
     }
 }
 
-/// Goal: help and version are the only things the tool prints on stdout. Method: ask for both, and
-/// once with a stdout that does not accept them.
+/// Goal: help and version are the only things the tool prints on stdout. Method: ask for both, also
+/// after the flag, and once with a stdout that does not accept them.
 #[test]
 fn help_and_version_go_to_stdout() {
     let place = Place::new("help");
@@ -243,6 +308,7 @@ fn help_and_version_go_to_stdout() {
         assert!(text(&output.stdout).contains(expected), "{output:?}");
         assert_eq!(output.stderr, b"");
         assert_eq!(output.status.code(), Some(0));
+        assert_eq!(run(&mut place.logrun(&["--no-git", option])), output);
         let script = format!("{LOGRUN} {option} >/dev/full");
         let output = run(place.command("bash").args(["-c", &script]));
         assert_eq!(output.status.code(), Some(125));

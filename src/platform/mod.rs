@@ -11,6 +11,7 @@ pub mod command;
 pub mod database;
 pub mod descriptors;
 pub mod files;
+pub mod helper;
 pub mod locks;
 pub mod signals;
 pub mod terminal;
@@ -175,12 +176,14 @@ pub mod fault {
         Commit,
         Control,
         Directory,
+        Fork,
         Link,
         Lock,
         Open,
         Pipe,
         Poll,
         Read,
+        Rule,
         Spawn,
         Step,
         Sync,
@@ -241,12 +244,14 @@ pub mod fault {
                 "commit" => Call::Commit,
                 "control" => Call::Control,
                 "directory" => Call::Directory,
+                "fork" => Call::Fork,
                 "link" => Call::Link,
                 "lock" => Call::Lock,
                 "open" => Call::Open,
                 "pipe" => Call::Pipe,
                 "poll" => Call::Poll,
                 "read" => Call::Read,
+                "rule" => Call::Rule,
                 "spawn" => Call::Spawn,
                 "step" => Call::Step,
                 "sync" => Call::Sync,

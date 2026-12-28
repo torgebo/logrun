@@ -3,7 +3,9 @@
 
 mod common;
 
-use common::{Field, Place, exists, require, run, text, wait, wait_until};
+use common::{Field, GitRecord, Place, Repository};
+use common::{exists, require, run, run_with_input, text, wait, wait_until};
+use logrun::git::GitInformation;
 use logrun::limits;
 use logrun::outcome::Outcome;
 use logrun::platform::database::Monitor;
@@ -13,6 +15,7 @@ use logrun::recorder::{self, Buffers, Setup};
 use logrun::store::{RunStart, StoreFiles};
 use std::ffi::CString;
 use std::io::{BufRead, BufReader};
+use std::os::unix::fs::PermissionsExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -42,6 +45,7 @@ fn settings_have_ranges() {
         ("TAIL_SIZE_MIB_MAX", &["0", "16"], &["17", "0x1"]),
         ("STORAGE_WAIT_MS_MAX", &["10", "60000"], &["9", "60001"]),
         ("OUTPUT_WAIT_MS_MAX", &["0", "86400000"], &["86400001", "-1"]),
+        ("GIT_WAIT_MS_MAX", &["0", "10000"], &["10001", "-1", "text"]),
         ("STORE_PATH", &[], &["", "relative.db", "/"]),
     ];
     for (name, valid, invalid) in cases {
@@ -186,6 +190,7 @@ impl Storage {
                 program_path: None,
                 working_directory: None,
                 started_at_us: 1,
+                git: GitInformation::OFF,
             },
             head_size_bytes_max: head_size,
             tail_size_bytes_max: 0,
@@ -406,15 +411,22 @@ fn the_size_limit_can_be_turned_off() {
 
 /// Goal: the log is merged when nobody has to wait for it, and at the end of a run only if that is
 /// quick. Method: look at its size after a short run with much output, after one with a pause, and
-/// after a run whose log is just above the limit.
+/// after a run whose log is just above the limit. If the computer is busy, the first run can last
+/// long enough for a merge in a pause of its input, which takes 10 ms for each MiB in the log.
 #[test]
 fn the_log_is_merged_when_idle() {
     let place = Place::in_memory("log-size");
     create_input(&place, 20 * MIB);
     let log = place.store_path().with_extension("db-wal");
     let log_size = || std::fs::metadata(&log).unwrap().len();
+    let start = Instant::now();
     run(&mut place.logrun(&["cat", "input"]));
-    assert!(log_size() > 20 << 20, "a short run leaves it to others: {}", log_size());
+    let duration = start.elapsed();
+    if log_size() <= 20 << 20 {
+        let mebibytes = limits::LOG_SIZE_BYTES_IDLE_MAX / limits::MEBIBYTE;
+        let earliest = Duration::from_millis(mebibytes * limits::LOG_MERGE_MS_PER_MIB);
+        assert!(duration > earliest, "a short run leaves it to others: {duration:?}");
+    }
     run(&mut place.logrun(&["sh", "-c", "sleep 0.6; echo end"]));
     assert!(log_size() <= limits::LOG_SIZE_BYTES_IDLE_MAX, "after a pause: {}", log_size());
     run(&mut place.logrun(&["head", "-c", "5M", "input"]));
@@ -563,6 +575,11 @@ fn limits_are_documented_as_they_are() {
         ("Message on stderr", kib(limits::size(limits::MESSAGE_SIZE_BYTES_MAX))),
         ("Message on stderr", format!("{} second", limits::MESSAGE_WAIT_MS_MAX / 1000)),
         ("Interrupted or", format!("{} attempts", limits::INTERRUPTIONS_MAX)),
+        ("Submodules", count(limits::SUBMODULES_MAX)),
+        ("Submodules", kib(limits::SUBMODULE_PATHS_SIZE_BYTES_MAX)),
+        ("Changed files with a filter", count(limits::DOUBTFUL_FILES_MAX)),
+        ("Different filters", count(limits::FILTERS_MAX)),
+        ("Memory for Git", format!("{} GiB", limits::GIT_MEMORY_BYTES_MAX >> 30)),
     ];
     for (name, value) in &expected {
         let row = fixed.iter().find(|row| row.starts_with(&format!("| {name}")));
@@ -606,10 +623,164 @@ fn settings_are_documented_as_they_are() {
             "not set: no limit".to_owned(),
             format!("0 to {}", limits::OUTPUT_WAIT_MS_MAX),
         ),
+        (
+            "GIT_WAIT_MS_MAX",
+            limits::GIT_WAIT_MS_DEFAULT.to_string(),
+            format!("0 to {}", limits::GIT_WAIT_MS_MAX),
+        ),
     ] {
         let start = format!("| `LOGRUN_{name}` | {default} | ");
         let row = contract.lines().find(|line| line.starts_with(&start));
         let row = row.unwrap_or_else(|| panic!("no row starts with {start}"));
         assert!(row.contains(&range), "{range} is missing in: {row}");
+        let help = logrun::invocation::HELP;
+        assert!(help.contains(&format!("  LOGRUN_{name} ")), "{name} is missing in the help");
+    }
+}
+
+/// Runs the tool in a repository, without its usual time limit.
+fn git_record(repository: &Repository<'_>) -> GitRecord {
+    let output = run(repository.logrun(&["true"]).env("LOGRUN_GIT_WAIT_MS_MAX", "10000"));
+    assert_eq!((output.status.code(), text(&output.stderr)), (Some(0), String::new()));
+    repository.place.last_git_record()
+}
+
+/// Goal: up to 1,000 submodules with 256 KiB of paths are examined. With more, `modified` is unknown,
+/// unless another change is known. Method: enter submodules into the index that have not been
+/// downloaded, just as many as allowed and one more, and with paths just as long and one byte more.
+#[test]
+fn submodules_have_limits() {
+    let place = Place::in_memory("submodules");
+    let count = usize::try_from(limits::SUBMODULES_MAX).unwrap();
+    let size = usize::try_from(limits::SUBMODULE_PATHS_SIZE_BYTES_MAX).unwrap();
+    let few: Vec<String> = (0..count).map(|number| format!("m{number}")).collect();
+    let many: Vec<String> = (0..=count).map(|number| format!("m{number}")).collect();
+    // Each path has 512 bytes, and no part of it is longer than a file name may be.
+    let long = |number: usize| format!("{number:0>200}/{0:0>200}/{0:0>110}", 0);
+    let long: Vec<String> = (0..size / 512).map(long).collect();
+    let mut longer = long.clone();
+    longer[0].push('x');
+    for (name, paths, is_known) in
+        [("few", few, true), ("many", many, false), ("long", long, true), ("longer", longer, false)]
+    {
+        let repository = Repository::new(&place, name);
+        repository.write(".gitmodules", "");
+        let id = "1".repeat(40);
+        let entries: Vec<String> =
+            paths.iter().map(|path| format!("160000 {id} 0\t{path}\n")).collect();
+        let mut command = repository.command("git");
+        command.args(["update-index", "--index-info"]);
+        let output = run_with_input(&mut command, Some(entries.concat().as_bytes()));
+        assert!(output.status.success(), "{output:?}");
+        for path in &paths {
+            std::fs::create_dir_all(repository.directory.join(path)).unwrap();
+        }
+        repository.git(&["add", ".gitmodules"]);
+        repository.git(&["commit", "--quiet", "--message", "submodules"]);
+        let record = git_record(&repository);
+        assert_eq!(record.modified, is_known.then_some(false), "{name}: {record:?}");
+        let problem = (!is_known).then_some("there are too many submodules");
+        assert_eq!(record.problem.as_deref(), problem, "{name}");
+        repository.write("a", "changed\n");
+        let record = git_record(&repository);
+        assert_eq!((record.modified, record.problem), (Some(true), None), "{name}");
+    }
+}
+
+/// A repository with files that a filter treats. Their content has changed, but not its length, so
+/// that nobody but the filter could tell whether that matters. The same has happened to one more
+/// file, but it has no filter.
+fn with_doubtful_files<'a>(place: &'a Place, files: u64, filters: u64) -> Repository<'a> {
+    let repository = Repository::empty(place, &format!("filters-{files}-{filters}"));
+    repository.write("other", "one\n");
+    repository.write(".gitattributes", "*.f filter=f1\n");
+    let write_all = |content| {
+        for number in 1..=files {
+            repository.write(&format!("{number}.f"), content);
+        }
+    };
+    write_all("text\n");
+    repository.commit("files");
+    write_all("TEXT\n");
+    repository.write("other", "two\n");
+    let setting = |number| format!("[filter \"f{number}\"]\n\tclean = cat\n");
+    let settings: String = (1..=filters).map(setting).collect();
+    let path = repository.directory.join(".git/config");
+    let before = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(path, before + &settings).unwrap();
+    repository
+}
+
+/// Goal: up to 100 changed files are examined one by one if a filter is involved, and up to 100
+/// filters. With more, `modified` is unknown. Method: as many as allowed and one more. The real
+/// change is found only if all of them are examined.
+#[test]
+fn filters_have_limits() {
+    let place = Place::in_memory("filters");
+    let (files_max, filters_max) = (limits::DOUBTFUL_FILES_MAX, limits::FILTERS_MAX);
+    for (files, filters, is_known) in [
+        (files_max - 1, 1, true),
+        (files_max, 1, false),
+        (1, filters_max, true),
+        (1, filters_max + 1, false),
+    ] {
+        let record = git_record(&with_doubtful_files(&place, files, filters));
+        let title = format!("{files} and one more file, {filters} filters: {record:?}");
+        assert_eq!(record.modified, is_known.then_some(true), "{title}");
+        let problem = (!is_known).then_some("an external program is needed");
+        assert_eq!(record.problem.as_deref(), problem, "{title}");
+        assert!(record.commit.is_some(), "{title}");
+    }
+}
+
+/// Goal: 004/FR-011: neither Git nor its answers can use up the memory. Method: a `git` that asks
+/// for almost 1 GiB and for a bit more, and one whose answer has 80 MiB. The system reports the
+/// most that one of the processes below the tool, or the tool itself, has used.
+#[test]
+fn memory_for_git_has_a_limit() {
+    const MEASURE: &str = "import resource, subprocess, sys
+subprocess.run(sys.argv[1:], check=True)
+print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)";
+    let place = Place::new("git-memory");
+    let repository = Repository::new(&place, "repository");
+    let commit = repository.git(&["rev-parse", "HEAD"]).trim().to_owned();
+    let limit_mib = limits::GIT_MEMORY_BYTES_MAX / limits::MEBIBYTE;
+    let entry = format!("1 .M N... 100644 100644 100644 {commit} {commit} {}\\0", "x".repeat(900));
+    for (work, modified) in [
+        // Memory that is not used does not count for the measurement, but for the limit.
+        (format!("mmap.mmap(-1, {} << 20, flags=mmap.MAP_PRIVATE)", limit_mib - 64), Some(false)),
+        (format!("mmap.mmap(-1, {} << 20, flags=mmap.MAP_PRIVATE)", limit_mib + 1), None),
+        (format!("[write(b'{entry}' * 256) for _ in range(320)]"), Some(true)),
+        ("[write(b'x' * (1 << 20)) for _ in range(80)]".to_owned(), None),
+    ] {
+        let script = format!(
+            "#!/usr/bin/env python3
+import mmap, sys
+write = sys.stdout.buffer.write
+if 'rev-parse' in sys.argv:
+    print('{commit}')
+else:
+    write(b'# branch.oid {commit}\\0')
+    {work}
+"
+        );
+        let programs = place.directory.join("programs");
+        std::fs::create_dir_all(&programs).unwrap();
+        std::fs::write(programs.join("git"), script).unwrap();
+        let executable = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(programs.join("git"), executable).unwrap();
+        let mut command = repository.command("python3");
+        command.args(["-c", MEASURE, common::LOGRUN, "true"]);
+        command.env("LOGRUN_GIT_WAIT_MS_MAX", "10000");
+        let path = format!("{}:{}", programs.display(), std::env::var("PATH").unwrap());
+        let output = run(command.env("PATH", path));
+        let record = place.last_git_record();
+        let title = work.chars().take(40).collect::<String>();
+        assert_eq!(record.modified, modified, "{title}: {record:?} {output:?}");
+        let problem = modified.is_none().then_some("git failed");
+        assert_eq!(record.problem.as_deref(), problem, "{title}");
+        assert_eq!(record.commit.as_ref(), Some(&commit), "{title}");
+        let peak_kib: u64 = text(&output.stdout).trim().parse().unwrap();
+        assert!(peak_kib < 64 * 1024, "{title}: {peak_kib} KiB");
     }
 }

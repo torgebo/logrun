@@ -12,7 +12,8 @@ from runner import places, systems
 # Every name that a scenario may ask for. The programs of a group are installed together, once for
 # all scenarios. `quota` is the part of the kernel that ext4 needs for it.
 GROUPS = {
-    "programs": ("nano", "podman", "quota", "sqlite3", "tmux", "zsh"),
+    "programs": ("nano", "podman", "quota", "tmux", "zsh"),
+    "git": ("git", "sqlite3"),  # For repositories, and to look for their runs in the store.
     "kernel-64k": ("kernel-64k",),  # Only for AlmaLinux on aarch64.
 }
 PROGRAMS = tuple(name for names in GROUPS.values() for name in names)

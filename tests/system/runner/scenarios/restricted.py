@@ -107,18 +107,23 @@ def _make_root(context, root):
                          "for name in sh cat grep ls; do ln -sf busybox $name; done", data=busybox)
 
 
-def container(context):
-    """Goal: the tool works in a container with the supplier's rules. Method: `podman` with the
-    system's default settings, without a terminal and without a network."""
-    root = "/srv/container"
+def _make_container(context, root):
+    """The same, prepared for `podman`. Returns the beginning of its command line."""
     _make_root(context, root)
     context.remote.check("rc-service cgroups start >/dev/null 2>&1; "
                          "if [ -d /sys/fs/selinux ] && command -v chcon >/dev/null; "
                          f"then chcon -R -t container_file_t {root}; fi")
+    return "podman run --rm --network none --env LOGRUN_STORE_PATH=/store/logrun.db"
+
+
+def container(context):
+    """Goal: the tool works in a container with the supplier's rules. Method: `podman` with the
+    system's default settings, without a terminal and without a network."""
+    root = "/srv/container"
+    podman = _make_container(context, root)
     script = (f"[ -e {root} ] || echo inside; grep Seccomp: /proc/self/status; echo more >&2; "
               "exit 3")
-    start = (f"podman run --rm --network none --env LOGRUN_STORE_PATH=/store/logrun.db "
-             f"--rootfs {root}")
+    start = f"{podman} --rootfs {root}"
     lines = [f"{start} {tool} sh -c {shlex.quote(script)}" for tool in ("", "/bin/logrun")]
     direct, tool = [context.remote.run(line) for line in lines]
     is_inside = direct.stdout == b"inside\nSeccomp:\t2\n"
@@ -130,6 +135,32 @@ def container(context):
     runs = context.records(f"{root}/store/logrun.db").runs
     context.expect("001/FR-013", "record", [("complete", 3, b"more\n")],
                    [(run.recording, run.exit_code, run.stderr) for run in runs])
+
+
+def repository_in_a_container(context):
+    """Goal: the rule that keeps Git from starting programs can be set up inside a container
+    (004/FR-010). Method: a script that answers like Git, because the container has nothing but
+    `busybox`. It cannot start `true`, which it can without the tool."""
+    root, commit = "/srv/container-repository", "1" * 40
+    podman = _make_container(context, root)
+    script = ("#!/bin/sh\ncase \"$*\" in *rev-parse*) echo " + commit + ";;\n"
+              "*status*) printf '# branch.oid " + commit + "\\0? new\\0'\n"
+              "/bin/busybox true && echo started >>/tmp/started;;\nesac\n")
+    context.remote.check(f"mkdir -p {root}/repository/.git && cat >{root}/bin/git && "
+                         f"chmod 755 {root}/bin/git", data=script.encode())
+    start = f"{podman} --env LOGRUN_GIT_WAIT_MS_MAX=10000 --workdir /repository --rootfs {root}"
+    tool = context.remote.run(f"{start} /bin/logrun sh -c 'echo text; exit 3'")
+    context.expect("001/FR-003", "output in the container", (3, b"text\n", b""),
+                   (tool.status, tool.stdout, tool.stderr))
+    started = context.remote.run(f"cat {root}/tmp/started").stdout
+    context.expect("004/FR-010", "programs that were started", b"", started)
+    [run] = context.records(f"{root}/store/logrun.db").runs
+    context.expect("004/FR-010", "record", ("incomplete", "git failed", commit, None, None),
+                   run.git)
+    context.remote.check(f"{start} git status")
+    started = context.remote.run(f"cat {root}/tmp/started").stdout
+    context.evidence("without the tool, the script starts a program", started == b"started\n",
+                     started)
 
 
 def without_devices(context):
@@ -315,8 +346,10 @@ SCENARIOS = (
     scenarios.Scenario("C17", "program without permission", ("001/FR-005", "001/FR-012"), (
         scenarios.Part("file system with noexec", program_without_permission),)),
     scenarios.Scenario(
-        "C18", "containers", ("001/FR-003", "001/FR-004", "001/FR-009", "001/FR-021"), (
+        "C18", "containers", ("001/FR-003", "001/FR-004", "001/FR-009", "001/FR-021",
+                              "004/FR-010"), (
             scenarios.Part("podman", container),
+            scenarios.Part("repository in podman", repository_in_a_container),
             scenarios.Part("without devices", without_devices)), packages=("podman",)),
     scenarios.Scenario("C19", "limits", (
         "001/FR-005", "001/FR-021", "001/FR-024", "001/FR-025"), (

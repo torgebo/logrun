@@ -1,6 +1,7 @@
 //! The store: creating and checking it, writing records, and keeping it within its size limit.
 //! `contracts/store.sql` is the layout, and `data-model.md` explains the rules.
 
+use crate::git::GitInformation;
 use crate::limits::{self, signed};
 use crate::outcome::Outcome;
 use crate::platform::database::{Access, Database, DatabaseError, ErrorGroup, Monitor};
@@ -21,6 +22,36 @@ const LAYOUT_COMMAND: &CStr =
         Ok(layout) => layout,
         Err(_) => panic!("the layout contains no zero bytes"),
     };
+
+/// The last statement of the layout, for stores of versions that did not record Git information.
+/// The layout version stays the same, because those versions can go on using the store (004/R6).
+const GIT_TABLE_COMMAND: &CStr = {
+    let start = b"CREATE TABLE run_git ";
+    let mut rest = LAYOUT_COMMAND.to_bytes_with_nul();
+    while !begins_with(rest, start) {
+        assert!(rest.len() > start.len(), "the layout contains the table");
+        rest = rest.split_at(1).1;
+    }
+    match CStr::from_bytes_with_nul(rest) {
+        Ok(table) => table,
+        Err(_) => panic!("the layout contains no zero bytes"),
+    }
+};
+
+/// Usable in constants, unlike the function of the standard library.
+const fn begins_with(text: &[u8], start: &[u8]) -> bool {
+    if text.len() < start.len() {
+        return false;
+    }
+    let mut index = 0;
+    while index < start.len() {
+        if text[index] != start[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
 
 /// "LOGR" in ASCII.
 const APPLICATION_ID: u32 = u32::from_be_bytes(*b"LOGR");
@@ -123,6 +154,7 @@ pub struct RunStart {
     pub program_path: Option<Vec<u8>>,
     pub working_directory: Option<Vec<u8>>,
     pub started_at_us: i64,
+    pub git: GitInformation,
 }
 
 /// One row of `run_output`.
@@ -239,6 +271,33 @@ fn build(files: &StoreFiles, monitor: &'static Monitor) -> Result<(), Problem> {
     files::sync(&files.temporary).map_err(|error| Problem::System(Step::CreateStore, error))
 }
 
+/// Adds the table for Git information to a store of an earlier version. If several runs do so at
+/// the same time, the first one adds it and the others find it there. The time does not depend on
+/// the number of runs in the store (004/FR-013).
+fn add_git_table(database: &Database, read_version: &mut Statement) -> Result<(), Problem> {
+    assert!(!database.is_in_transaction());
+    if has_git_table(database)? {
+        return Ok(());
+    }
+    database.begin()?;
+    // Both may have changed while this run waited for its turn. After an error, the connection is
+    // closed, which takes the transaction back.
+    check_layout(APPLICATION_ID, unsigned(read_version)?)?;
+    if !has_git_table(database)? {
+        database.execute(GIT_TABLE_COMMAND)?;
+    }
+    database.commit()?;
+    assert!(!database.is_in_transaction());
+    Ok(())
+}
+
+fn has_git_table(database: &Database) -> Result<bool, Problem> {
+    let count = c"SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'run_git'";
+    let count = unsigned(&mut database.prepare(count)?)?;
+    assert!(count <= 1, "names of tables are unique");
+    Ok(count == 1)
+}
+
 impl Store {
     /// Opens the store and creates it first if there is none.
     ///
@@ -262,6 +321,7 @@ impl Store {
         let mut read_version = database.prepare(c"PRAGMA user_version")?;
         let mut read_application = database.prepare(c"PRAGMA application_id")?;
         check_layout(unsigned(&mut read_application)?, unsigned(&mut read_version)?)?;
+        add_git_table(&database, &mut read_version)?;
         let locks =
             LockFile::open(&files.lock).map_err(|error| Problem::System(Step::LockRun, error))?;
         let save_row = database.prepare(
@@ -348,9 +408,32 @@ impl Store {
                 Value::text_if_possible(argument.to_bytes()),
             ])?;
         }
+        self.save_git_information(run_id, &start.git)?;
         self.locks.hold(run_id).map_err(|error| Problem::System(Step::LockRun, error))?;
         self.commit()?;
         Ok(run_id)
+    }
+
+    fn save_git_information(&mut self, run_id: u64, git: &GitInformation) -> Result<(), Problem> {
+        git.check();
+        assert!(run_id > 0);
+        assert!(self.database.is_in_transaction());
+        let known =
+            |fact: Option<bool>| fact.map_or(Value::Null, |fact| Value::Integer(fact.into()));
+        self.database
+            .prepare(
+                c"INSERT INTO run_git (run_id, lookup, problem, commit_id, modified, untracked)
+                  VALUES (?, ?, ?, ?, ?, ?)",
+            )?
+            .run(&[
+                Value::Integer(signed(run_id)),
+                Value::Text(git.lookup.name()),
+                git.problem.map_or(Value::Null, |problem| Value::Text(problem.text())),
+                git.commit.as_ref().map_or(Value::Null, |commit| Value::Text(commit.as_str())),
+                known(git.modified),
+                known(git.untracked),
+            ])?;
+        self.expect_changed_rows(1)
     }
 
     /// Adds a segment of output, or replaces its bytes if it has been saved before.

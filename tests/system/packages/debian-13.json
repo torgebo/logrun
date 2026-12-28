@@ -35,6 +35,18 @@
   "zsh": [
    "zsh-common_5.9-8_all.deb",
    "zsh_5.9-8-2bb25_amd64.deb"
+  ],
+  "git": [
+   "perl-modules-5.40_5.40.1-6-2bdeb13u1_all.deb",
+   "libgdbm-compat4t64_1.24-2_amd64.deb",
+   "libperl5.40_5.40.1-6-2bdeb13u1_amd64.deb",
+   "perl_5.40.1-6-2bdeb13u1_amd64.deb",
+   "libngtcp2-16_1.11.0-1-2bdeb13u1_amd64.deb",
+   "libngtcp2-crypto-gnutls8_1.11.0-1-2bdeb13u1_amd64.deb",
+   "libcurl3t64-gnutls_8.14.1-2-2bdeb13u7_amd64.deb",
+   "liberror-perl_0.17030-1_all.deb",
+   "git-man_2.47.3-0-2bdeb13u1_all.deb",
+   "git_2.47.3-0-2bdeb13u1_amd64.deb"
   ]
  },
  "files": [
@@ -177,6 +189,56 @@
    "address": "https://snapshot.debian.org/archive/debian/20261227T223901Z/pool/main/z/zsh/zsh_5.9-8%2bb25_amd64.deb",
    "size_bytes": 915324,
    "sha256": "4f8187d415f1335c51bc2411ae0472d0d1521768998ccf179aecb02a34ee3a0a"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261228T171257Z/pool/main/p/perl/perl-modules-5.40_5.40.1-6%2bdeb13u1_all.deb",
+   "size_bytes": 3013728,
+   "sha256": "4c46cdd8f3135aa1c95f07e817f8e5d9be590687441ac1c27e3a8c49400f35ce"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261228T171257Z/pool/main/g/gdbm/libgdbm-compat4t64_1.24-2_amd64.deb",
+   "size_bytes": 50280,
+   "sha256": "2cbd43cf2dfbf57ff48188b5d79d29cf7ea8f0dedaa61ab0bcc02eceff50ea01"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261228T171257Z/pool/main/p/perl/libperl5.40_5.40.1-6%2bdeb13u1_amd64.deb",
+   "size_bytes": 4325996,
+   "sha256": "e44777ff47ad248d1debd57e1f96ab5e89061a341008ae39880ba3b5fc15f273"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261228T171257Z/pool/main/p/perl/perl_5.40.1-6%2bdeb13u1_amd64.deb",
+   "size_bytes": 267736,
+   "sha256": "ef145c247787d6f40dcdefd5b417502484827cde0d555998c17fd5b27ec1e1dd"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261228T171257Z/pool/main/n/ngtcp2/libngtcp2-16_1.11.0-1%2bdeb13u1_amd64.deb",
+   "size_bytes": 131904,
+   "sha256": "627eec81ebbd48c4e6091f5cd9dc5070b792b7075000eed60ab08c7daa961caf"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261228T171257Z/pool/main/n/ngtcp2/libngtcp2-crypto-gnutls8_1.11.0-1%2bdeb13u1_amd64.deb",
+   "size_bytes": 29524,
+   "sha256": "2a7f109c0c4db6a800e4661c5e5e34e1f1f83c8162482276183d1ada9da7c96c"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261228T171257Z/pool/main/c/curl/libcurl3t64-gnutls_8.14.1-2%2bdeb13u7_amd64.deb",
+   "size_bytes": 384636,
+   "sha256": "9475c591b338b81859ee6d06bf2a9fbb01b52f184c235afa7f6e7f1652136e55"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261228T171257Z/pool/main/libe/liberror-perl/liberror-perl_0.17030-1_all.deb",
+   "size_bytes": 26872,
+   "sha256": "06110a972bdc52f6c6d6615dddbe97f836c61d0e36c685ef4107c2eaa81f871f"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261228T171257Z/pool/main/g/git/git-man_2.47.3-0%2bdeb13u1_all.deb",
+   "size_bytes": 2204692,
+   "sha256": "b58306b60e1dff920e1e18bc7e1e499f2ef75184190ab3d98657b165969bf7c9"
+  },
+  {
+   "address": "https://snapshot.debian.org/archive/debian/20261228T171257Z/pool/main/g/git/git_2.47.3-0%2bdeb13u1_amd64.deb",
+   "size_bytes": 8861572,
+   "sha256": "3e35662fd5c46add561703e54031a1d8ad9df45811927689f0a51122b13be722"
   }
  ]
 }

@@ -1,4 +1,4 @@
-# Specification Quality Checklist: Git Commit History in Records
+# Specification Quality Checklist: Git Information in Records
 
 **Purpose**: Validate specification completeness and quality before proceeding to planning
 **Created**: 2026-12-28

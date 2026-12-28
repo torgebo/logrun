@@ -1,0 +1,17 @@
+The tool records a repository about which it knows nothing as unchanged.
+
+Scenario: C31
+System: alpine-3.25
+Requirement: 004/FR-005
+
+--- a/src/store.rs
++++ b/src/store.rs
+@@ -419,7 +419,7 @@
+         assert!(run_id > 0);
+         assert!(self.database.is_in_transaction());
+         let known =
+-            |fact: Option<bool>| fact.map_or(Value::Null, |fact| Value::Integer(fact.into()));
++            |fact: Option<bool>| Value::Integer(fact.unwrap_or_default().into());
+         self.database
+             .prepare(
+                 c"INSERT INTO run_git (run_id, lookup, problem, commit_id, modified, untracked)

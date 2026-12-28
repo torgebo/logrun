@@ -168,13 +168,16 @@ The documentation promises that the tool runs on ARM computers (aarch64) too. Th
 | C19 | Low limits for open files, processes and memory | 001/FR-024, FR-025, edge case on output that cannot be captured |
 | C20 | System clock is set forwards and backwards during a run | 001/FR-013, edge case on clock changes |
 | C21 | Arguments, folders and output that are not valid text, under different language settings | 001/FR-001, FR-013, FR-014 |
-| C22 | Documented queries with the database client the system supplies | 001/FR-023, SC-008 |
+| C22 | Documented queries with the database client the system supplies | 001/FR-023, SC-008, 004/FR-012 |
 | C23 | Store written on one system or architecture, then read and continued on another | 001/FR-023 |
 | C24 | Memory pages of 64 KiB instead of 4 KiB (aarch64 only, where a system offers them) | 001/FR-024 |
 | C25 | Basic scenario: input, both output streams, exit code, signal and record, on a standard installation and in an environment that contains nothing but the tool and one program | 001/FR-002 to FR-004, FR-012, FR-013, 003/FR-001, FR-002 |
 | C26 | Command killed by each signal that can end a program, including 32 to 34, which C libraries reserve, and command started with these three blocked | 001/FR-004, FR-013, 003/FR-006, FR-007 |
 | C27 | Command that uses the system's own C library, with a loader variable such as `LD_PRELOAD` set: it affects the command as in a direct run, and not the tool | 001/FR-002, 003/FR-001, FR-006 |
 | C28 | Very slow disk while the store is at its size limit | 001/FR-022, FR-026, known limit on slow disks |
+| C29 | Working directory in a Git repository in each of its usual states, in a submodule, and in the repository of another user, with the supplier's Git and without it, with `--no-git`, and in a service with restricted system calls | 004/FR-001 to FR-003, FR-005, FR-007, FR-009, FR-010, FR-015 to FR-017 |
+| C30 | Store of the version before Git information was recorded, used by 100 runs at once, one of which is killed | 001/FR-020, 004/FR-013 |
+| C31 | Working directory in a repository on a disk that stops responding | 004/FR-008 |
 
 ### Key Entities
 
@@ -190,7 +193,7 @@ The documentation promises that the tool runs on ARM computers (aarch64) too. Th
 
 - **SC-001**: On x86_64, all corner cases pass on every supported system, apart from exclusions that the requester has approved.
 - **SC-002**: Ten complete runs in a row on x86_64 give the same results.
-- **SC-003**: Five deliberately broken versions of the tool (changed output, wrong exit code, signal not passed on, missing record, cut-off record shown as complete) are all detected.
+- **SC-003**: Five deliberately broken versions of the tool (changed output, wrong exit code, signal not passed on, missing record, cut-off record shown as complete) are all detected, and so are two more for Git information (programs of the repository started, unknown state recorded as unchanged).
 - **SC-004**: Once all images have been downloaded, a complete x86_64 run takes at most 60 minutes on a computer with 8 processor cores, the basic scenario on all systems at most 5 minutes, and one scenario on one system at most 3 minutes.
 - **SC-005**: On an emulated aarch64 system, all scenarios that do not depend on timing pass, within 2 hours.
 - **SC-006**: Every functional requirement of spec 001, and each of 003/FR-001 to FR-009, is either checked by at least one scenario or listed with a reason why not.

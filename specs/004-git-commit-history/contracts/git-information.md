@@ -1,6 +1,6 @@
 # Contract: Git Information
 
-What users of `logrun` can rely on. When this feature is finished, the table is also in
+What users of `logrun` can rely on. The table is also in
 [store.sql](../../001-command-capture/contracts/store.sql), and the setting and limits are in
 [cli.md](../../001-command-capture/contracts/cli.md) and in the README.
 
@@ -27,11 +27,11 @@ CREATE TABLE run_git (
 | `the time limit was reached` | `LOGRUN_GIT_WAIT_MS_MAX` was not enough | the commit, if it was found in time |
 | `the repository belongs to another user` | Git refuses to use it, see `safe.directory` in its manual | – |
 | `there are no working files here` | Bare repository, or a folder inside `.git` | the commit |
-| `an external program is needed` | A filter such as Git LFS would have to run | the commit and `untracked` |
+| `an external program is needed` | A filter such as Git LFS would have to run, there are more than 100 filters or 100 files to examine for them, or content is missing that is only on a server | the commit, and `untracked` if Git could tell it |
 | `there are too many submodules` | More than 1,000, or paths of more than 256 KiB in total | the commit and `untracked` |
 | `git does not recognize the repository` | There is a `.git`, but Git finds no repository. With `no_repository` | – |
-| `git failed` | Any other error, for example a damaged index. `git status` shows more | the commit, if Git could tell it |
-| `the system does not allow it` | The helper process or the rule against further programs could not be set up | – |
+| `git failed` | Any other error, for example a damaged index, or a working directory that has been deleted or is below a folder without access. `git status` shows more | the commit, if Git could tell it |
+| `the system does not allow it` | The helper process or the rule against further programs could not be set up, for example because there is no `/dev/null` | – |
 | `the lookup ended unexpectedly` | A fault in `logrun` | what was found before |
 
 ## Setting

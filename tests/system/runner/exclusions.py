@@ -18,6 +18,7 @@ _APPROVED = "2026-12-28"
 EXCLUSIONS: tuple[Exclusion, ...] = (
     Exclusion("C22", "failed runs", "almalinux-8", _OLD_CLIENT, _APPROVED),
     Exclusion("C22", "output, arguments and deletion", "almalinux-8", _OLD_CLIENT, _APPROVED),
+    Exclusion("C22", "runs of a commit", "almalinux-8", _OLD_CLIENT, _APPROVED),
 )
 
 

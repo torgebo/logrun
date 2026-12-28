@@ -79,13 +79,17 @@ To look at records you need a SQLite client, for example `sqlite3` version 3.37 
 ## Use
 
 ```text
-logrun [--] <command> [argument...]
+logrun [--no-git] [--] <command> [argument...]
 logrun --help
 logrun --version
 ```
 
-Only the first argument can be an option of `logrun`. Everything from the command name onward goes
-to the command. Use `--` if its name starts with a dash.
+Options of `logrun` come before the command. Everything from the command name onward goes to the
+command. Use `--` if its name starts with a dash.
+
+With `--no-git`, `logrun` does not look at the Git repository, and the record says `off`. This is for
+one run only, and not for commands that use `logrun` themselves. For those, or for a whole session,
+set `LOGRUN_GIT_WAIT_MS_MAX=0`.
 
 The command must be a program. Shell built-ins, functions, aliases and pipelines need a shell:
 
@@ -141,6 +145,28 @@ BLOB)`.
 SELECT position, value FROM run_arguments WHERE run_id = 42 ORDER BY position;
 ```
 
+**All runs of a commit** (the beginning of its identifier is enough):
+
+```sql
+SELECT run_id, datetime(started_at_us / 1000000, 'unixepoch', 'localtime') AS started,
+       command, modified, untracked, outcome, exit_code
+FROM runs JOIN run_git USING (run_id)
+WHERE commit_id GLOB '4a4afad*'
+ORDER BY run_id;
+```
+
+**Runs of `make` on unchanged code**, to see since when it has been failing:
+
+```sql
+SELECT run_id, commit_id, outcome, exit_code
+FROM runs JOIN run_git USING (run_id)
+WHERE command = 'make' AND modified = 0 AND untracked = 0
+ORDER BY run_id;
+```
+
+To find runs in a "dirty" repository, in which anything differed from the commit, use
+`WHERE modified = 1 OR untracked = 1`.
+
 ### What a record says
 
 | Column of `runs` | Meaning |
@@ -155,6 +181,32 @@ SELECT position, value FROM run_arguments WHERE run_id = 42 ORDER BY position;
 both streams, which is exact within a stream and approximate between the two. The full layout is
 in [store.sql](specs/001-command-capture/contracts/store.sql).
 
+`run_git` holds the state of the Git repository around the working directory, as it was just before
+the command started:
+
+| Column of `run_git` | Meaning |
+|---------------------|---------|
+| `lookup` | `complete`: everything is known. `incomplete`: `problem` says why something is unknown. `no_repository`: there is none. `off`: you turned it off. |
+| `commit_id` | The commit that was checked out. NULL if unknown, or if there was none yet. |
+| `modified` | 1 if tracked files differed from the commit, 0 if not, NULL if unknown. |
+| `untracked` | 1 if there were new files that Git does not ignore, 0 if not, NULL if unknown. |
+
+Runs without a row were recorded by a version without Git information. `logrun` prints no messages
+about it. These are the reasons in `problem`:
+
+| `problem` | Meaning |
+|-----------|---------|
+| `git is not installed` | No absolute folder in `PATH` contains `git`. |
+| `the time limit was reached` | `LOGRUN_GIT_WAIT_MS_MAX` was not enough. The commit may still be known. |
+| `the repository belongs to another user` | Git refuses to use it, see `safe.directory` in its manual. |
+| `there are no working files here` | A bare repository, or a folder inside `.git`. |
+| `an external program is needed` | A filter such as Git LFS would have to run, there are too many filters or files with one, or content is missing that is only on a server. |
+| `there are too many submodules` | See [Limits](#limits). |
+| `git does not recognize the repository` | There is a `.git`, but Git finds no repository. |
+| `git failed` | Any other error, for example a damaged index. `git status` shows more. |
+| `the system does not allow it` | The lookup could not be set up, for example because there is no `/dev/null`. |
+| `the lookup ended unexpectedly` | A fault in `logrun`. |
+
 ### Delete runs
 
 Old runs are deleted automatically (see [Limits](#limits)). To delete run 42 yourself:
@@ -163,6 +215,7 @@ Old runs are deleted automatically (see [Limits](#limits)). To delete run 42 you
 BEGIN;
 DELETE FROM run_output WHERE run_id = 42;
 DELETE FROM run_arguments WHERE run_id = 42;
+DELETE FROM run_git WHERE run_id = 42;
 DELETE FROM runs WHERE run_id = 42;
 COMMIT;
 ```
@@ -183,6 +236,7 @@ Settings are environment variables. The command inherits them.
 | `LOGRUN_TAIL_SIZE_MIB_MAX` | 1 | 0 to 16 | Last part kept of each stream. |
 | `LOGRUN_STORAGE_WAIT_MS_MAX` | 5000 | 10 to 60000 | Total time one run may wait for storage. |
 | `LOGRUN_OUTPUT_WAIT_MS_MAX` | not set: no limit | 0 to 86400000 | Time to keep forwarding after the command exits while others hold its output open. |
+| `LOGRUN_GIT_WAIT_MS_MAX` | 100 | 0 to 10000 | Time to look up the Git information before the command starts. 0 turns it off, like `--no-git` for a single run. |
 
 ## Limits
 
@@ -213,6 +267,10 @@ These three can be changed with the settings above. The following are fixed:
 | Write to a terminal that cannot be opened a second time | 256 bytes | The rest follows once the terminal is ready. |
 | Message on stderr | 1 KiB, waiting at most 1 second | It is cut, or dropped if stderr stays blocked. |
 | Interrupted or briefly failing system call | 100 attempts | Treated as a failure of that call. |
+| Submodules, including those inside others | 1,000, with paths of up to 256 KiB in total | Git information: `modified` is unknown, unless a change has been found before. |
+| Changed files with a filter that are examined one by one | 100 | As above. |
+| Different filters | 100 | As above. |
+| Memory for Git | 1 GiB | Git fails, and the record says so. |
 
 ### Known limits
 
@@ -246,9 +304,25 @@ These three can be changed with the settings above. The following are fixed:
   can be larger than its limit until a later run has the time to finish that.
 - Copying `logrun.db` while its `-wal` file exists loses the newest records. Copy both, or use the
   `.backup` command of `sqlite3`.
+- With about 100,000 files or more in a Git repository, or shortly after the computer has been
+  started, the 100 ms for Git information may not be enough. The commit is recorded all the same.
+- With a Git older than 2.18, or a `git` that is a shell script and needs other programs, `modified`
+  and `untracked` are unknown.
+- Many short runs in a large repository take noticeably longer, for example if a build calls
+  `logrun` for every file. `LOGRUN_GIT_WAIT_MS_MAX=0` or `logrun --no-git` helps.
+- If a repository changes at the very moment when `logrun` looks at it, the record shows the state
+  shortly before or after that.
 - Durations do not include time while the computer sleeps.
 
 ## Changes
+
+The first version that records Git information:
+
+- It looks up the state of the Git repository before each command, which takes a few milliseconds in
+  a repository and at most 100 (`LOGRUN_GIT_WAIT_MS_MAX`).
+- Stores of earlier versions get the table `run_git` on first use. No record is changed.
+- Earlier versions can use the same store, even at the same time. Their records contain no Git
+  information.
 
 The first version that contains musl instead of using glibc:
 
@@ -298,8 +372,9 @@ podman run --rm --userns=keep-id --shm-size=4g -v "$PWD:$PWD" -w "$PWD" \
 With `docker`, use `--user "$(id -u):$(id -g)"` instead of `--userns=keep-id`. The reasons for the
 options are in the [Containerfile](tests/alpine/Containerfile).
 
-The design is described in [specs/001-command-capture](specs/001-command-capture/plan.md) and, for
-the independence from glibc, in [specs/003-drop-glibc](specs/003-drop-glibc/plan.md). The rules for
+The design is described in [specs/001-command-capture](specs/001-command-capture/plan.md), for the
+independence from glibc in [specs/003-drop-glibc](specs/003-drop-glibc/plan.md), and for Git
+information in [specs/004-git-commit-history](specs/004-git-commit-history/plan.md). The rules for
 the code are in the [constitution](.specify/memory/constitution.md).
 
 ### System tests

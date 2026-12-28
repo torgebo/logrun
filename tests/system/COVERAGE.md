@@ -25,7 +25,7 @@ Created by `tests/system/run --coverage`. Do not edit.
 | 001/FR-017 | C01, C03, C04, C05 |
 | 001/FR-018 | C06, C15, C16 |
 | 001/FR-019 | C15 |
-| 001/FR-020 | C06, C07, C24 |
+| 001/FR-020 | C06, C07, C24, C30 |
 | 001/FR-021 | C01, C02, C03, C16, C18, C19 |
 | 001/FR-022 | C04, C28 |
 | 001/FR-023 | C22, C23 |
@@ -41,6 +41,27 @@ Created by `tests/system/run --coverage`. Do not edit.
 | 003/FR-007 | C26 |
 | 003/FR-008 | C02, C03 |
 | 003/FR-009 | The version with glibc was never published and does not start on several of the systems. Spec 003 has checked this with 202 runs. |
+| 004/FR-001 | C29 |
+| 004/FR-002 | C29 |
+| 004/FR-003 | C29 |
+| 004/FR-004 | The order of the steps does not depend on the system. `tests/git.rs`. |
+| 004/FR-005 | C29, C31 |
+| 004/FR-006 | What is recorded does not depend on the system. `tests/git.rs` searches the whole store. |
+| 004/FR-007 | C29 |
+| 004/FR-008 | C31 |
+| 004/FR-009 | C29 |
+| 004/FR-010 | C18, C29 |
+| 004/FR-011 | Limits of the program itself. `tests/limits.rs` and `tests/performance.rs`. |
+| 004/FR-012 | C22 |
+| 004/FR-013 | C30 |
+| 004/FR-014 | The store is the same file on all systems. `tests/shared_store.rs`. |
+| 004/FR-015 | C29 |
+| 004/FR-016 | C29 |
+| 004/FR-017 | C29 |
+| 004/FR-018 | Reading the arguments does not depend on the system. `src/invocation.rs` and `tests/forwarding.rs`. |
+| 004/FR-019 | The same. `src/invocation.rs` and `tests/forwarding.rs`. |
+| 004/FR-020 | The same. `src/invocation.rs` compares all short command lines. |
+| 004/FR-021 | The documentation is the same for all systems. `tests/limits.rs` compares it with the program. |
 
 Every scenario that compares a command with a direct run also checks 001/FR-003, 001/FR-004, 001/FR-010, 001/FR-012, 001/FR-013, 001/FR-014, 001/FR-017, 001/FR-021, 001/FR-023.
 
@@ -65,17 +86,20 @@ Every scenario that compares a command with a direct run also checks 001/FR-003,
 | C15 two users | everything is readable by others |
 | C16 other accounts | administrator for a user, account without a home |
 | C17 program without permission | file system with noexec |
-| C18 containers | podman, without devices |
+| C18 containers | podman, repository in podman, without devices |
 | C19 limits | few open files, no more processes, little memory |
 | C20 clock is changed | forward, back |
 | C21 bytes that are not text | three language settings |
-| C22 queries of the README | failed runs, output, arguments and deletion |
+| C22 queries of the README | failed runs, output, arguments and deletion, runs of a commit |
 | C23 store from another system | there and back |
 | C24 large pages | pages of 64 KiB |
 | C25 basic scenario | standard installation, nothing but the tool |
 | C26 every signal | signals 1 to 64, blocked signals |
 | C27 preloaded library | library of the system |
 | C28 very slow disk | store at its limit |
+| C29 Git repositories | states, no repository, no Git, submodule, repository of another user, named programs, restricted service, flag --no-git |
+| C30 store of the version before | 100 runs, one is killed |
+| C31 repository on a stopped disk | disk stops before the run |
 
 ## Exclusions
 
@@ -83,3 +107,4 @@ Every scenario that compares a command with a direct run also checks 001/FR-003,
 |----------|------|--------|--------|----------|
 | C22 | failed runs | almalinux-8 | the supplier's sqlite3 3.26 cannot open the store. The README asks for 3.37 | 2026-12-28 |
 | C22 | output, arguments and deletion | almalinux-8 | the supplier's sqlite3 3.26 cannot open the store. The README asks for 3.37 | 2026-12-28 |
+| C22 | runs of a commit | almalinux-8 | the supplier's sqlite3 3.26 cannot open the store. The README asks for 3.37 | 2026-12-28 |

@@ -5,18 +5,19 @@ import re
 import shlex
 
 from runner import places, records, scenarios
-from runner.scenarios import basic, storage
+from runner.scenarios import basic, repositories, storage
 
 STORE = records.default_store()
 CLIENT_MIN = (3, 37)  # Older versions cannot open the store, because its tables are strict.
 
 
 def queries(text):
-    """The queries of the README, in the order: failed runs, stdout, arguments, deletion."""
+    """The queries of the README, in the order: failed runs, stdout, arguments, runs of a commit,
+    runs on unchanged code, deletion."""
     section = text.partition("\n## Look up runs\n")[2].partition("\n## ")[0]
     found = re.findall(r"```sql\n(.*?)```", section, re.DOTALL)
-    if len(found) != 4:
-        raise ValueError(f"4 queries expected in the README, but it has {len(found)}")
+    if len(found) != 6:
+        raise ValueError(f"6 queries expected in the README, but it has {len(found)}")
     return found
 
 
@@ -34,15 +35,20 @@ def _read_readme(context):
     return queries((places.PROJECT / "README.md").read_text())
 
 
+def _path_with_make(context):
+    """Installs a `make` that ends with the status it is given. Returns the value of `PATH`."""
+    context.remote.check("mkdir -p /tmp/programs; cat >/tmp/programs/make; "
+                         "chmod -R 755 /tmp/programs", data=b"#!/bin/sh\nexit $1\n")
+    return f"/tmp/programs:{context.remote.check('echo $PATH', 'tester')}"
+
+
 def failed_runs(context):
     """Goal: the README's query for failed runs works with the supplier's client (001/FR-023).
     Method: three runs, of which one is a failed `make`."""
     query = _read_readme(context)[0]
-    context.remote.check("mkdir -p /tmp/programs; cat >/tmp/programs/make; "
-                         "chmod -R 755 /tmp/programs", data=b"#!/bin/sh\nexit $1\n")
-    path = context.remote.check("echo $PATH", "tester")
+    path = _path_with_make(context)
     for words in (("make", "0"), ("make", "2"), ("sh", "-c", "exit 2")):
-        context.run(words, tool=True, env={"PATH": f"/tmp/programs:{path}"})
+        context.run(words, tool=True, env={"PATH": path})
     lines = _query(context, query).decode().splitlines()
     row = r"2\|\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\|\d+\|exited\|2\|"
     context.require("001/FR-023", "only the failed `make`",
@@ -52,7 +58,7 @@ def failed_runs(context):
 def output_and_arguments(context):
     """Goal and method: the same for output, arguments and deletion, with a run in between that
     must stay."""
-    _, output, arguments, deletion = _read_readme(context)
+    _, output, arguments, _, _, deletion = _read_readme(context)
     older = context.records().runs
     context.forget_runs(len(older))
     script = "printf 'first\\nsecond: gr\\303\\274n\\n'; sleep 0.1; printf '\\377\\000\\n'"
@@ -74,6 +80,33 @@ def output_and_arguments(context):
     _query(context, deletion)
     left = [found.stdout for found in context.records().runs[len(older):]]
     context.expect("001/FR-023", "runs after the deletion", [b"stays\n"], left)
+
+
+def runs_of_a_commit(context):
+    """Goal: the README's queries for runs of a commit and on unchanged code work with the
+    supplier's client (004/FR-012). Method: `make` on two commits, once with a changed file."""
+    of_commit, unchanged = _read_readme(context)[3:5]
+    env = {**repositories.ENV, "PATH": _path_with_make(context)}
+    folder = repositories.make_repository(context, "for-queries")
+    commits = []
+    for status, change in (("0", "true"), ("2", "echo more >>a"), ("2", None)):
+        if change is None:
+            repositories.commit_all(context, folder)
+        else:
+            repositories.in_folder(context, folder, change)
+        context.run(("make", status), tool=True, folder=folder, env=env)
+        commits.append(repositories.in_folder(context, folder, "git rev-parse HEAD").strip())
+    context.evidence("three runs on two commits", commits[0] == commits[1] != commits[2], commits)
+    first, second, third = [run.run_id for run in context.records().runs[-3:]]
+    lines = _query(context, of_commit.replace("4a4afad", commits[0][:7])).decode().splitlines()
+    rows = [line.split("|") for line in lines]
+    expected = [[str(first), "make", "0", "0", "exited", "0"],
+                [str(second), "make", "1", "0", "exited", "2"]]
+    context.expect("004/FR-012", "runs of the first commit", expected,
+                   [row[:1] + row[2:] for row in rows])
+    expected = f"{first}|{commits[0]}|exited|0\n{third}|{commits[2]}|exited|2\n"
+    context.expect("004/FR-012", "runs on unchanged code", expected.encode(),
+                   _query(context, unchanged))
 
 
 def _origin(system):
@@ -157,10 +190,11 @@ def large_pages(context):
 
 
 SCENARIOS = (
-    scenarios.Scenario("C22", "queries of the README", ("001/FR-023",), (
+    scenarios.Scenario("C22", "queries of the README", ("001/FR-023", "004/FR-012"), (
         scenarios.Part("failed runs", failed_runs),
-        scenarios.Part("output, arguments and deletion", output_and_arguments)),
-        packages=("sqlite3",)),
+        scenarios.Part("output, arguments and deletion", output_and_arguments),
+        scenarios.Part("runs of a commit", runs_of_a_commit)),
+        packages=("sqlite3", "git")),
     scenarios.Scenario("C23", "store from another system", ("001/FR-023", "003/FR-004"), (
         scenarios.Part("there and back", moved_store),), machines=2, origin=_origin),
     scenarios.Scenario("C24", "large pages", ("001/FR-020", "001/FR-024"), (

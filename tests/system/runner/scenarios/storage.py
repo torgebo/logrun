@@ -1,5 +1,6 @@
 """C01 to C07 and C28: trouble with the disk of the store, power failures, many runs at once."""
 
+import re
 import time
 
 from runner import compare, places, records, scenarios
@@ -269,7 +270,7 @@ def power_failure(context):
     _expect_usable(context, len(after.runs))
 
 
-def _at_once(count, store):
+def at_once(count, store):
     """A script that starts runs which wait for each other, so all of them exist together. Without
     a store, the tool chooses its default."""
     setting = f"export LOGRUN_STORE_PATH={store}" if store else "unset LOGRUN_STORE_PATH"
@@ -289,14 +290,14 @@ ls {here} | wc -l >&2"""
 def _many_runs(context, count, store):
     before = context.records(store)
     context.evidence("there is no store yet", not before.exists, "yes")
-    answer = context.remote.run(_at_once(count, store), "tester")
+    answer = context.remote.run(at_once(count, store), "tester")
     *warnings, started = answer.stderr.splitlines() or [b""]
     context.evidence("runs at the same time", started == b"%d" % count, answer.stderr)
     expected = sorted(b"run %d" % number for number in range(count))
     context.expect("001/FR-003", "output of all runs", expected, sorted(answer.stdout.splitlines()))
     found = context.records(store).runs
     if context.is_emulated:
-        _expect_complete_or_reported(context, found, warnings, count)
+        expect_complete_or_reported(context, found, warnings, count)
         return
     context.expect("001/FR-021", "messages of the tool", [], warnings)
     states = [run.recording for run in found]
@@ -305,14 +306,27 @@ def _many_runs(context, count, store):
     context.expect("001/FR-020", "output in the records", expected, lines)
 
 
-def _expect_complete_or_reported(context, found, warnings, count):
+# The number of the record, if there is one, and one of the two time limits as the reason. The tool
+# names no time if a single lock has lasted for 60 seconds.
+_TIME_LIMIT = re.compile(
+    rb"logrun: warning: (?:run not recorded|record (\d+) is incomplete): "
+    rb"(?:another program locked the store|storage held the command up)(?: for more than \d+ ms)?")
+
+
+def expect_complete_or_reported(context, found, warnings, count):
     """So many runs at once are too slow in emulation for the time limits of the tool, which are not
-    judged there (FR-013). But no run may get lost without a warning, and no record may be wrong."""
+    judged there (FR-013). But no run may get lost without a warning, and no record may be wrong.
+    A run has both if its last save succeeds just as the tool gives up."""
+    reasons = [_TIME_LIMIT.fullmatch(line) for line in warnings]
+    others = [line for line, reason in zip(warnings, reasons) if not reason]
+    context.expect("001/FR-021", "messages other than on time limits", [], others)
+    reported = {int(reason[1]) for reason in reasons if reason and reason[1]}
     complete = [run for run in found if run.recording == "complete"]
+    unreported = [run for run in complete if run.run_id not in reported]
     # The last word of each command is its number.
     outputs = {run.arguments[-1].split()[-1]: run.stdout for run in complete}
     context.expect("001/FR-020", "complete records and warnings", count,
-                   len(complete) + len(warnings))
+                   len(unreported) + len(warnings))
     context.require("001/FR-020", "some records are complete", complete, len(complete))
     context.expect("001/FR-017", "output in the complete records",
                    {number: b"run %s\n" % number.encode() for number in outputs}, outputs)

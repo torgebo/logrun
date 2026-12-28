@@ -42,3 +42,15 @@ CREATE TABLE run_output (
     bytes         BLOB NOT NULL CHECK (length(bytes) BETWEEN 1 AND 65536),
     UNIQUE (run_id, stream, offset_bytes)
 ) STRICT;
+
+-- State of the Git repository in which a command was started. Runs that an earlier version of the
+-- tool has recorded have no row here. This table has to stay the last one: the tool adds it to a
+-- store of an earlier version by running the end of this file.
+CREATE TABLE run_git (
+    run_id    INTEGER PRIMARY KEY REFERENCES runs (run_id) ON DELETE CASCADE,
+    lookup    TEXT NOT NULL CHECK (lookup IN ('complete', 'incomplete', 'no_repository', 'off')),
+    problem   TEXT,    -- For 'incomplete': the reason.
+    commit_id TEXT,    -- Checked out when the command started. NULL if unknown or none yet.
+    modified  INTEGER CHECK (modified IN (0, 1)), -- Tracked files differ from it. NULL if unknown.
+    untracked INTEGER CHECK (untracked IN (0, 1)) -- There are new files. NULL if unknown.
+) STRICT;

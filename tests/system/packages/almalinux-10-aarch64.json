@@ -33,6 +33,9 @@
   "kernel-64k": [
    "kernel-64k-core-6.12.0-264.29.1.el10_3.aarch64.rpm",
    "kernel-64k-modules-core-6.12.0-264.29.1.el10_3.aarch64.rpm"
+  ],
+  "git": [
+   "git-core-2.52.1-1.el10_3.aarch64.rpm"
   ]
  },
  "files": [
@@ -145,6 +148,11 @@
    "address": "https://repo.almalinux.org/almalinux/10.3/BaseOS/aarch64/os/Packages/kernel-64k-modules-core-6.12.0-264.29.1.el10_3.aarch64.rpm",
    "size_bytes": 26711745,
    "sha256": "995fdbf070881917eac421ad44e9dc9d311b46b007a87bae6e7922dc5e3099ba"
+  },
+  {
+   "address": "https://repo.almalinux.org/almalinux/10.3/AppStream/aarch64/os/Packages/git-core-2.52.1-1.el10_3.aarch64.rpm",
+   "size_bytes": 5456170,
+   "sha256": "4f29e055b701d0fbb12c3e88c42fd01cf49d90d92a07ebc76a31ea2fc4a9e603"
   }
  ]
 }

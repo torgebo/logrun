@@ -36,6 +36,7 @@ debian() {
 red_hat() {
     package="$1"
     case "$1" in
+        git) package=git-core ;;
         sqlite3) package=sqlite ;;
         kernel-64k) package=kernel-64k-core ;;
     esac
@@ -55,8 +56,12 @@ alpine() {
 }
 
 suse() {
+    package="$1"
+    if [ "$1" = git ]; then
+        package=git-core
+    fi
     base="$(zypper lr -u | awk -F ' *[|] *' '$2 ~ /repo-oss$/ { print $NF }')"
-    zypper -n --xmlout install --dry-run --no-recommends --details "$1" |
+    zypper -n --xmlout install --dry-run --no-recommends --details "$package" |
         sed -n 's/.*<solvable .*type="package".*/&/p' | tr ' ' '\n' |
         sed -n 's/^\(name\|edition\|arch\)="\([^"]*\)".*/\1 \2/p' |
         awk -v program="$1" -v base="${base%/*}" '

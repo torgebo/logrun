@@ -51,7 +51,7 @@ A file that contains the text `LOGRUN_FAULT` was built with `fault_injection` an
 
 | Field | Rule |
 |-------|------|
-| ID | `C01` to `C28`, as in the specification |
+| ID | `C01` to `C31`, as in the specification |
 | Checks | At least one requirement, for example `001/FR-017` |
 | Systems | All, or a named reason why not |
 | Needs | Store disk, packages, a second system, or nothing |

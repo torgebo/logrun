@@ -55,6 +55,18 @@
    "nvme-cli-zsh-completion-3.2-r0.apk",
    "openrc-zsh-completion-0.64.3-r1.apk",
    "zsh-5.9.2-r0.apk"
+  ],
+  "git": [
+   "brotli-libs-1.2.1-r0.apk",
+   "c-ares-1.34.9-r0.apk",
+   "git-2.56.1-r0.apk",
+   "git-init-template-2.56.1-r0.apk",
+   "libcurl-8.24.0-r0.apk",
+   "libidn2-2.3.8-r0.apk",
+   "libpsl-0.21.5-r3.apk",
+   "libunistring-1.4.2-r0.apk",
+   "nghttp2-libs-1.71.0-r0.apk",
+   "pcre2-10.49-r0.apk"
   ]
  },
  "files": [
@@ -287,6 +299,36 @@
    "address": "https://cdn.alpinelinux.org/v3.25/main/x86_64/zsh-5.9.2-r0.apk",
    "size_bytes": 1676035,
    "sha256": "f266f5780cb653ea79429d42970b0c71d375407b6b30b20e84607eff4e07cdc1"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/x86_64/c-ares-1.34.9-r0.apk",
+   "size_bytes": 113180,
+   "sha256": "704193543b3545becd01384efb4f0fea7daf6ee4a636d4120f27e4f904bd9a51"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/x86_64/git-2.56.1-r0.apk",
+   "size_bytes": 3725814,
+   "sha256": "e67afa2053e54794f80d4cde76f5a1003413f0f6a6bc4f4b8e3f1ea8ba70ed04"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/x86_64/git-init-template-2.56.1-r0.apk",
+   "size_bytes": 10828,
+   "sha256": "ac783b918e63820d7dc2fee5596ca4a272cfef63d5dc31952fcf6e0ffdaafe9e"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/x86_64/libcurl-8.24.0-r0.apk",
+   "size_bytes": 372756,
+   "sha256": "9d5fac45f2cf4828a57a82f92abd01af839316e1060d1e1ed3178648100f4281"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/x86_64/libpsl-0.21.5-r3.apk",
+   "size_bytes": 54693,
+   "sha256": "de8ff95a0a92d8820ec6fc35c8d4f70ed5e3bbedb6d7d2454d77f79d5bb778e3"
+  },
+  {
+   "address": "https://cdn.alpinelinux.org/v3.25/main/x86_64/nghttp2-libs-1.71.0-r0.apk",
+   "size_bytes": 63605,
+   "sha256": "3e542df1d06b72257c820bf02651de589fe05403bcf2420319ffe2afcd032810"
   }
  ]
 }

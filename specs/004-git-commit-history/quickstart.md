@@ -61,18 +61,20 @@ lookup turned off by the setting: also `off||||`.
 
 ### 4. Old and new versions share a store (User Story 3)
 
-Build the previous version (`d1079e4`) in a separate folder, and let both versions record in turns:
+Build the previous version (`d1079e4`) in a folder of its own, and let both versions record in turns:
 
 ```sh
-git -C <project> worktree add /tmp/previous d1079e4 && (cd /tmp/previous && cargo build --release)
-previous=/tmp/previous/target/x86_64-unknown-linux-musl/release/logrun
+cd <project>; mkdir -p target/previous/source
+git archive d1079e4 | tar -x -C target/previous/source
+(cd target/previous/source && CARGO_TARGET_DIR=../build cargo build --release)
+previous="$PWD/target/previous/build/x86_64-unknown-linux-musl/release/logrun"; cd "$repository"
 export LOGRUN_STORE_PATH="$(mktemp -d)/logrun.db"
 $previous echo 1; logrun echo 2; $previous echo 3; logrun echo 4
 sqlite3 "$LOGRUN_STORE_PATH" "SELECT run_id, recording, lookup FROM runs LEFT JOIN run_git USING (run_id)"
 ```
 
-Expected: no warning, four `complete` runs, and only 2 and 4 with Git information. Afterwards:
-`git -C <project> worktree remove --force /tmp/previous`.
+Expected: no warning, four `complete` runs, and only 2 and 4 with Git information. Afterwards, the folder
+`target/previous` can be deleted.
 
 ### 5. Find runs by commit (User Story 4)
 
@@ -138,5 +140,5 @@ repository with 100,000 files (at most 1 ms).
 
 Once everything else is finished, `tests/system/run` runs ten times in a row. All summaries must be the
 same, and every scenario must pass or be an approved exclusion. This takes the whole computer for about
-four hours, so agree on the time with the requester. It also completes T063 of
+4.5 hours, so agree on the time with the requester. It also completes T063 of
 [spec 002](../002-linux-system-tests/tasks.md).

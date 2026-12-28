@@ -11,6 +11,7 @@ use logrun::platform::terminal::{Modes, PseudoTerminal, WindowSize};
 use logrun::platform::wait::{Interest, readiness_within};
 use std::ffi::{CString, OsStr};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::{LazyLock, Mutex, PoisonError};
@@ -103,6 +104,25 @@ impl Place {
         let path = CString::new(self.store_path().into_os_string().into_encoded_bytes()).unwrap();
         let monitor = Box::leak(Box::new(Monitor::new(&Patience)));
         Database::open(&path, access, monitor).unwrap()
+    }
+
+    /// Creates a store as versions did that recorded no Git information, and fills it.
+    pub fn create_earlier_store(&self, statements: &str) {
+        let layout = logrun::store::LAYOUT;
+        let layout = &layout[..layout.find("-- State of the Git repository").unwrap()];
+        assert!(!layout.contains("run_git"));
+        let path = self.store_path();
+        std::fs::create_dir(path.parent().unwrap()).unwrap();
+        let script = self.directory.join("earlier.sql");
+        // The program of Python brings its own SQLite, so nothing of the tool is involved.
+        let text = format!("{layout}PRAGMA journal_mode = WAL; BEGIN; {statements}; COMMIT;");
+        std::fs::write(&script, text).unwrap();
+        let create = "import sqlite3, sys
+database = sqlite3.connect(sys.argv[2], isolation_level=None)
+database.executescript(open(sys.argv[1]).read())
+database.close()";
+        let output = run(self.command("python3").args(["-c", create]).args([script, path]));
+        assert!(output.status.success(), "{output:?}");
     }
 
     /// Changes the store with a statement of the test.
@@ -320,7 +340,10 @@ pub fn run_with_input(command: &mut Command, input: Option<&[u8]>) -> Output {
         let watcher = scope.spawn(move || {
             let is_late = receiver.recv_timeout(TIME_MAX).is_err();
             if is_late {
-                send_signal(process, libc::SIGKILL).unwrap();
+                // Its children could hold the output open, and then this would never end.
+                for process in with_descendants(process) {
+                    let _ = send_signal(process, libc::SIGKILL);
+                }
             }
             is_late
         });
@@ -330,6 +353,29 @@ pub fn run_with_input(command: &mut Command, input: Option<&[u8]>) -> Output {
         assert!(!watcher.join().unwrap(), "takes too long: {output:?}");
         output
     })
+}
+
+/// A process and all that it has started, directly or indirectly.
+fn with_descendants(process: i32) -> Vec<i32> {
+    let parent_of = |process: i32| -> Option<i32> {
+        let facts = std::fs::read_to_string(format!("/proc/{process}/stat")).ok()?;
+        facts.rsplit(") ").next()?.split(' ').nth(1)?.parse().ok()
+    };
+    let entries = std::fs::read_dir("/proc").unwrap();
+    let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+    let parents: Vec<(i32, i32)> = names
+        .filter_map(|name| name.parse().ok())
+        .filter_map(|process| Some((process, parent_of(process)?)))
+        .collect();
+    let mut found = vec![process];
+    let mut position = 0;
+    while position < found.len() {
+        let children = parents.iter().filter(|(_, parent)| *parent == found[position]);
+        let children: Vec<i32> = children.map(|(child, _)| *child).collect();
+        found.extend(children);
+        position += 1;
+    }
+    found
 }
 
 /// Waits for a process without reading its output.
@@ -351,6 +397,48 @@ pub fn wait_until(what: &str, mut is_true: impl FnMut() -> bool) {
     }
 }
 
+/// Everything that can change below a folder, except the times of the last access: for each file its
+/// path, permissions, size, number, times and content.
+pub fn fingerprint(folder: &Path) -> Vec<(PathBuf, [i64; 7], Vec<u8>)> {
+    let mut waiting = vec![folder.to_owned()];
+    let mut found = Vec::new();
+    while let Some(path) = waiting.pop() {
+        let facts = std::fs::symlink_metadata(&path).unwrap();
+        let mut content = Vec::new();
+        if facts.is_dir() {
+            waiting.extend(std::fs::read_dir(&path).unwrap().map(|entry| entry.unwrap().path()));
+        } else if facts.is_file() {
+            content = std::fs::read(&path).unwrap();
+        }
+        let numbers = [
+            facts.mode().into(),
+            facts.size().cast_signed(),
+            facts.ino().cast_signed(),
+            facts.mtime(),
+            facts.mtime_nsec(),
+            facts.ctime(),
+            facts.ctime_nsec(),
+        ];
+        found.push((path, numbers, content));
+    }
+    found.sort_unstable();
+    found
+}
+
+/// Processes whose working directory is a folder or lies below it.
+pub fn processes_in(folder: &Path) -> Vec<i32> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir("/proc").unwrap() {
+        let Ok(process) = entry.unwrap().file_name().to_string_lossy().parse() else { continue };
+        // Those of other users and those that end at this moment cannot be examined.
+        let directory = std::fs::read_link(format!("/proc/{process}/cwd"));
+        if directory.is_ok_and(|directory| directory.starts_with(folder)) {
+            found.push(process);
+        }
+    }
+    found
+}
+
 /// Whether a process exists.
 pub fn exists(process: i32) -> bool {
     Path::new(&format!("/proc/{process}")).exists()
@@ -358,6 +446,142 @@ pub fn exists(process: i32) -> bool {
 
 pub fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// Keeps the settings of the user out of the tests. The author is made up.
+const GIT_SETTINGS: [(&str, &str); 7] = [
+    ("GIT_CONFIG_NOSYSTEM", "1"),
+    ("GIT_CONFIG_GLOBAL", "/dev/null"),
+    ("GIT_AUTHOR_NAME", "Test Author"),
+    ("GIT_AUTHOR_EMAIL", "author@example.invalid"),
+    ("GIT_COMMITTER_NAME", "Test Author"),
+    ("GIT_COMMITTER_EMAIL", "author@example.invalid"),
+    ("GIT_TERMINAL_PROMPT", "0"),
+];
+
+/// A Git repository for a test, below the folder of its place.
+pub struct Repository<'a> {
+    pub place: &'a Place,
+    pub directory: PathBuf,
+}
+
+impl<'a> Repository<'a> {
+    /// A new repository without a commit.
+    pub fn empty(place: &'a Place, name: &str) -> Self {
+        let directory = place.directory.join(name);
+        std::fs::create_dir_all(&directory).unwrap();
+        let repository = Self { place, directory };
+        repository.git(&["init", "--quiet", "--initial-branch=main"]);
+        repository
+    }
+
+    /// A repository with a commit of two files, `a` and `folder/b`. Files that end with `.log` are
+    /// ignored.
+    pub fn new(place: &'a Place, name: &str) -> Self {
+        let repository = Self::empty(place, name);
+        repository.write("a", "one\n");
+        repository.write("folder/b", "two\n");
+        repository.write(".gitignore", "*.log\n");
+        repository.commit("first");
+        repository
+    }
+
+    /// A folder that is a repository already, for example a submodule.
+    pub fn existing(place: &'a Place, directory: PathBuf) -> Self {
+        assert!(directory.join(".git").exists());
+        Self { place, directory }
+    }
+
+    pub fn write(&self, name: &str, content: &str) {
+        let path = self.directory.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+
+    /// Replaces a file with a pipe. Whoever opens it to read waits forever.
+    pub fn block(&self, name: &str) -> PathBuf {
+        let path = self.directory.join(name);
+        std::fs::remove_file(&path).unwrap();
+        assert!(run(self.place.command("mkfifo").arg(&path)).status.success());
+        path
+    }
+
+    /// Any program in the top folder of the repository, with the same settings as the tool.
+    pub fn command(&self, program: impl AsRef<OsStr>) -> Command {
+        let mut command = self.place.command(program);
+        command.envs(GIT_SETTINGS).current_dir(&self.directory);
+        command
+    }
+
+    pub fn logrun<Argument: AsRef<OsStr>>(&self, arguments: &[Argument]) -> Command {
+        let mut command = self.command(LOGRUN);
+        command.args(arguments);
+        command
+    }
+
+    /// Runs Git and returns its output. Fails if Git fails.
+    pub fn git<Argument: AsRef<OsStr>>(&self, arguments: &[Argument]) -> String {
+        let output = self.try_git(arguments);
+        assert!(output.status.success(), "{output:?}");
+        text(&output.stdout)
+    }
+
+    pub fn try_git<Argument: AsRef<OsStr>>(&self, arguments: &[Argument]) -> Output {
+        // Git refuses submodules from folders unless it is told that they are trusted.
+        let mut command = self.command("git");
+        run(command.args(["-c", "protocol.file.allow=always"]).args(arguments))
+    }
+
+    /// Commits everything in the folder.
+    pub fn commit(&self, message: &str) {
+        self.git(&["add", "--all"]);
+        self.git(&["commit", "--quiet", "--message", message]);
+    }
+
+    /// Adds another repository as a submodule and commits that.
+    pub fn add_submodule(&self, source: &Self, name: &str) -> Self {
+        let path = source.directory.to_str().unwrap();
+        self.git(&["submodule", "--quiet", "add", path, name]);
+        self.commit("submodule");
+        self.git(&["submodule", "--quiet", "update", "--init", "--recursive"]);
+        Self::existing(self.place, self.directory.join(name))
+    }
+}
+
+/// One row of `run_git`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitRecord {
+    pub lookup: String,
+    pub problem: Option<String>,
+    pub commit: Option<String>,
+    pub modified: Option<bool>,
+    pub untracked: Option<bool>,
+}
+
+impl Place {
+    /// What the record of a run says about Git, or `None` if it has no such row.
+    pub fn git_record(&self, run_id: i64) -> Option<GitRecord> {
+        let query = "SELECT lookup, problem, commit_id, modified, untracked FROM run_git
+            WHERE run_id = ?";
+        let rows = self.query(query, &[Value::Integer(run_id)]);
+        assert!(rows.len() <= 1);
+        let row = rows.first()?;
+        let word = |field: &Field| (!field.is_null()).then(|| field.text().to_owned());
+        let fact = |field: &Field| (!field.is_null()).then(|| field.number() == 1);
+        Some(GitRecord {
+            lookup: row[0].text().to_owned(),
+            problem: word(&row[1]),
+            commit: word(&row[2]),
+            modified: fact(&row[3]),
+            untracked: fact(&row[4]),
+        })
+    }
+
+    /// The same for the latest run.
+    pub fn last_git_record(&self) -> GitRecord {
+        let run_id = self.number("SELECT max(run_id) FROM runs");
+        self.git_record(run_id).expect("each run has a row")
+    }
 }
 
 /// Everything one can see of a process that has ended.

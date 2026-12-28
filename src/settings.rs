@@ -20,6 +20,7 @@ const HEAD_SIZE: &str = variable!("HEAD_SIZE_MIB_MAX");
 const TAIL_SIZE: &str = variable!("TAIL_SIZE_MIB_MAX");
 const STORAGE_WAIT: &str = variable!("STORAGE_WAIT_MS_MAX");
 const OUTPUT_WAIT: &str = variable!("OUTPUT_WAIT_MS_MAX");
+const GIT_WAIT: &str = variable!("GIT_WAIT_MS_MAX");
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Settings {
@@ -32,6 +33,8 @@ pub struct Settings {
     pub storage_wait_ms_max: u64,
     /// `None` if there is no limit.
     pub output_wait_ms_max: Option<u64>,
+    /// 0 if Git information is not looked up.
+    pub git_wait_ms_max: u64,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -108,6 +111,12 @@ impl Settings {
                 OUTPUT_WAIT,
                 0,
                 limits::OUTPUT_WAIT_MS_MAX,
+            )?,
+            git_wait_ms_max: number(
+                GIT_WAIT,
+                limits::GIT_WAIT_MS_DEFAULT,
+                0,
+                limits::GIT_WAIT_MS_MAX,
             )?,
         })
     }
@@ -195,6 +204,7 @@ mod tests {
             tail_size_bytes_max: limits::MEBIBYTE,
             storage_wait_ms_max: 5_000,
             output_wait_ms_max: None,
+            git_wait_ms_max: 100,
         };
         assert_eq!(read(&[]), Ok(expected));
     }
@@ -208,6 +218,7 @@ mod tests {
             (TAIL_SIZE, 0, 16),
             (STORAGE_WAIT, 10, 60_000),
             (OUTPUT_WAIT, 0, 86_400_000_u64),
+            (GIT_WAIT, 0, 10_000),
         ];
         for (name, min, max) in ranges {
             for valid in [min, max] {

@@ -5,14 +5,18 @@ The name `logrun` and the `LOGRUN_` prefix are defined in one place in the code.
 ## Usage
 
 ```text
-logrun [--] <command> [argument...]
+logrun [--no-git] [--] <command> [argument...]
 logrun --help
 logrun --version
 ```
 
-- Only the first argument can be an option of the tool. Any other first argument starting with `-`
-  is an error; use `--` to run a command whose name starts with `-`.
+- Options of the tool come before the command name. Any other argument there that starts with `-` is
+  an error; use `--` to run a command whose name starts with `-`.
 - Everything from the command name onward goes to the command unchanged.
+- `--no-git` leaves out the Git information for this run only. The record says `off`. For a whole
+  session, and for commands that use `logrun` themselves, there is `LOGRUN_GIT_WAIT_MS_MAX=0`.
+  `--help` and `--version` also work after it, and giving it several times has the same effect as
+  once.
 - The command must be a program. Shell built-ins, functions and aliases need a shell, for example
   `logrun sh -c 'ulimit -n'`.
 
@@ -29,6 +33,7 @@ command inherits them, so a nested `logrun` uses the same settings.
 | `LOGRUN_TAIL_SIZE_MIB_MAX` | 1 | 0 to 16 | Last part kept of each stream. |
 | `LOGRUN_STORAGE_WAIT_MS_MAX` | 5000 | 10 to 60000 | Total time one run may wait for storage. |
 | `LOGRUN_OUTPUT_WAIT_MS_MAX` | not set: no limit | 0 to 86400000 | Time to keep forwarding after the command exits while others hold its output open. |
+| `LOGRUN_GIT_WAIT_MS_MAX` | 100 | 0 to 10000 | Time to look up the Git information before the command starts. 0 turns it off, like `--no-git` for a single run. |
 
 Default store:
 
@@ -90,11 +95,17 @@ that wait. The exit status stays that of the command.
 | Write to a terminal that cannot be opened a second time | 256 bytes | The rest follows once the terminal is ready. |
 | Message on stderr | 1 KiB, waiting at most 1 second | It is cut, or dropped if stderr stays blocked. |
 | Interrupted or briefly failing system call | 100 attempts | Treated as a failure of that call. |
+| Submodules, including those inside others | 1,000, with paths of up to 256 KiB in total | Git information: `modified` is unknown, unless a change has been found before. |
+| Changed files with a filter that are examined one by one | 100 | As above. |
+| Different filters | 100 | As above. |
+| Memory for Git | 1 GiB | Git fails, and the record says so. |
 
 Limits without a visible effect: 64 signals and 8 reads per stream before the main loop looks for
 other events, 8 unread answers of the storage thread, a stack of 1 MiB for that thread, a pause of
 at most 60 seconds before it looks for work again, and steps of 1 MiB when the database file is made
-smaller.
+smaller. While Git information is looked up: 5 ms for the end of a lookup that has reached its time
+limit, 2,048 folders that are searched for a repository, 65,536 files that are closed one by one if
+the kernel cannot close all at once, and 16 KiB for an entry in an answer of Git.
 
 ## Known limits
 
@@ -128,4 +139,12 @@ smaller.
   can be larger than its limit until a later run has the time to finish that.
 - Copying `logrun.db` while its `-wal` file exists loses the newest records. Copy both, or use the
   `.backup` command of `sqlite3`.
+- With about 100,000 files or more in a Git repository, or shortly after the computer has been
+  started, the 100 ms for Git information may not be enough. The commit is recorded all the same.
+- With a Git older than 2.18, or a `git` that is a shell script and needs other programs, `modified`
+  and `untracked` are unknown.
+- Many short runs in a large repository take noticeably longer, for example if a build calls
+  `logrun` for every file. `LOGRUN_GIT_WAIT_MS_MAX=0` or `logrun --no-git` helps.
+- If a repository changes at the very moment when `logrun` looks at it, the record shows the state
+  shortly before or after that.
 - Durations do not include time while the computer sleeps.

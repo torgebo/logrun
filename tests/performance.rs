@@ -5,11 +5,11 @@
 
 mod common;
 
-use common::{Place, run, wait_until};
+use common::{Place, Repository, run, text, wait_until};
 use logrun::limits::{self, MEBIBYTE};
 use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 const GIGABYTE: u64 = 1_000_000_000;
 
@@ -263,4 +263,145 @@ fn parallel_runs_share_the_store() {
     assert_eq!(place.number("SELECT count(*) FROM runs WHERE recording = 'cut'"), 8);
     // The store still works for others.
     assert!(run(&mut place.logrun(&["true"])).stderr.is_empty());
+}
+
+/// A repository in which Git can rely on the times of all files.
+fn settled<'a>(place: &'a Place, files: u32) -> Repository<'a> {
+    let repository = Repository::empty(place, &format!("files-{files}"));
+    for number in 0..files {
+        repository.write(&format!("{}/{number}", number / 1000), "text\n");
+        let path = repository.directory.join(format!("{}/{number}", number / 1000));
+        let file = std::fs::File::options().append(true).open(path).unwrap();
+        file.set_modified(SystemTime::UNIX_EPOCH).unwrap();
+    }
+    repository.commit("files");
+    repository
+}
+
+/// Runs both commands in turns, and returns middle and largest time of each.
+fn in_turns(rounds: u32, first: &mut Command, second: &mut Command) -> [(Duration, Duration); 2] {
+    let mut times = [Vec::new(), Vec::new()];
+    for _ in 0..rounds {
+        times[0].push(time(first));
+        times[1].push(time(second));
+    }
+    times.map(summary)
+}
+
+const OFF: (&str, &str) = ("LOGRUN_GIT_WAIT_MS_MAX", "0");
+
+/// Goal: 004/SC-003: outside of a repository, the lookup takes at most 1 ms. With 10,000 files, a
+/// short command takes less than 25 ms longer than without the tool. Method: run `true` in turns
+/// with and without the lookup, and compare the medians. With 100,000 files, only show the times.
+#[test]
+#[ignore = "measures a release build"]
+fn the_lookup_is_fast() {
+    let place = Place::in_memory("lookup-speed");
+    let mut without = place.logrun(&["true"]);
+    let [outside, off] = in_turns(300, &mut place.logrun(&["true"]), without.env(OFF.0, OFF.1));
+    let show = |name: &str, with: (Duration, Duration), without: (Duration, Duration)| {
+        println!(
+            "004/SC-003: {name}: {:.2} ms (slowest {:.2} ms), without {:.2} ms (slowest {:.2} ms)",
+            milliseconds(with.0),
+            milliseconds(with.1),
+            milliseconds(without.0),
+            milliseconds(without.1)
+        );
+    };
+    show("outside, lookup turned off", outside, off);
+    assert!(outside.0 < off.0 + Duration::from_millis(1), "{outside:?} {off:?}");
+    for (files, rounds) in [(10_000, 100), (100_000, 30)] {
+        let repository = settled(&place, files);
+        let mut tool = repository.logrun(&["true"]);
+        let [recorded, direct] = in_turns(rounds, &mut tool, &mut repository.command("true"));
+        show(&format!("{files} files, direct run"), recorded, direct);
+        if files == 10_000 {
+            assert!(recorded.0 < direct.0 + Duration::from_millis(25), "{recorded:?} {direct:?}");
+            assert_eq!(place.last_git_record().lookup, "complete");
+        }
+    }
+}
+
+/// Goal: 004/SC-010: with the flag, the size of the repository does not matter: a short command takes
+/// at most 1 ms longer with 100,000 files than outside any repository. Method: run `true` in turns
+/// in both folders, and compare the medians.
+#[test]
+#[ignore = "measures a release build"]
+fn the_flag_costs_nothing_in_a_large_repository() {
+    let place = Place::in_memory("lookup-flag");
+    let repository = settled(&place, 100_000);
+    let words = ["--no-git", "true"];
+    let [inside, outside] =
+        in_turns(300, &mut repository.logrun(&words), &mut place.logrun(&words));
+    println!(
+        "004/SC-010: --no-git: {:.2} ms with 100,000 files, {:.2} ms outside",
+        milliseconds(inside.0),
+        milliseconds(outside.0)
+    );
+    assert!(inside.0 < outside.0 + Duration::from_millis(1), "{inside:?} {outside:?}");
+    assert_eq!(place.last_git_record().lookup, "off");
+}
+
+/// Goal: 004/SC-003: the command starts at most 10 ms after the time limit, also in the slowest of
+/// 50 runs. Method: let Git wait forever, and let the command print the time at which it runs. That
+/// includes the start of the tool and of the command.
+#[test]
+#[ignore = "measures a release build"]
+fn the_command_starts_when_the_time_is_up() {
+    let place = Place::in_memory("lookup-limit");
+    let repository = Repository::new(&place, "repository");
+    repository.block(".git/config");
+    for limit_ms in [20, 100] {
+        let mut durations = Vec::new();
+        for _ in 0..50 {
+            let mut command = repository.logrun(&["date", "+%s%N"]);
+            command.env("LOGRUN_GIT_WAIT_MS_MAX", limit_ms.to_string());
+            let before = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap();
+            let output = run(&mut command);
+            let nanoseconds = text(&output.stdout).trim().parse().unwrap();
+            durations.push(Duration::from_nanos(nanoseconds).saturating_sub(before));
+        }
+        let (median, slowest) = summary(durations);
+        println!(
+            "004/SC-003: limit of {limit_ms} ms: start after {:.2} ms, slowest {:.2} ms",
+            milliseconds(median),
+            milliseconds(slowest)
+        );
+        assert!(median >= Duration::from_millis(limit_ms), "{median:?}");
+        assert!(slowest < Duration::from_millis(limit_ms + 10), "{slowest:?}");
+    }
+}
+
+/// Goal: many runs in the same repository do not lose records. Method: start 100 at once, 5 times,
+/// and count. How often all is known in time depends on the computer, so that is only shown.
+#[test]
+#[ignore = "measures a release build"]
+fn a_hundred_lookups_at_once_are_recorded() {
+    let place = Place::in_memory("lookups-at-once");
+    let repository = settled(&place, 1_000);
+    let started = Instant::now();
+    for _ in 0..5 {
+        let start = |_| {
+            let mut command = repository.logrun(&["true"]);
+            command.stderr(Stdio::piped()).spawn().unwrap()
+        };
+        let tools: Vec<Child> = (0..100).map(start).collect();
+        for tool in tools {
+            let output = tool.wait_with_output().unwrap();
+            assert!(output.status.success());
+            assert_eq!(text(&output.stderr), "");
+        }
+    }
+    let duration = started.elapsed();
+    let count = |condition: &str| {
+        let runs = "SELECT count(*) FROM runs JOIN run_git USING (run_id) WHERE";
+        place.number(&format!("{runs} recording = 'complete' AND {condition}"))
+    };
+    let known = count("lookup = 'complete' AND modified = 0 AND untracked = 0");
+    let late = count("problem = 'the time limit was reached'");
+    println!(
+        "004: 5 rounds of 100 runs in {:.0} ms each: {known} complete, {late} reached the limit",
+        milliseconds(duration / 5)
+    );
+    assert_eq!(known + late, 500);
 }

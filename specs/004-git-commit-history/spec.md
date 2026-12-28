@@ -1,4 +1,4 @@
-# Feature Specification: Git Commit History in Records
+# Feature Specification: Git Information in Records
 
 **Feature Branch**: `004-git-commit-history`
 
@@ -127,7 +127,8 @@ A developer runs a command in a Git repository and does not want Git information
 - **Command that cannot be started**: the failed attempt is recorded with Git information as well.
 - **Command that itself uses the tool**: each record holds the Git information of its own working directory and start time.
 - **Older version of the tool that uses the same store, before, during or after its preparation**: it goes on recording as usual, without Git information.
-- **Signal that ends the tool while it looks up the information**: the tool ends by that signal, as the command would have. The command is not started, and there is no record.
+- **Signal that ends the tool while it looks up the information**: the tool ends by that signal, as the command would have. The command is not started, and there is no record. Spec 001 names this as an exception (001/FR-012).
+- **Working directory that has been deleted, or that is below a folder that the user may not look into**: Git gives up there, so the information counts as not determined.
 
 With the flag `--no-git`:
 

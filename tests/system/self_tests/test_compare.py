@@ -122,8 +122,23 @@ class RecordsTest(RunnerTest):
         self.assertEqual((run.command, run.arguments), ("\udcff", ("a", "b")))
         self.assertEqual((run.stdout, run.stderr), (b"firstlater", b"\x00"))
         self.assertEqual((run.outcome, run.exit_code), ("exited", 7))
+        self.assertIsNone(run.git)
         with self.assertRaises(AttributeError):
             run.unknown
+
+    def test_git_information_is_read(self):
+        """Goal: unknown is not taken for "no". Method: a row with each value, and a store of an
+        earlier version, which has no such table."""
+        path, database = self.make_store()
+        database.execute("INSERT INTO run_git VALUES (1, 'incomplete', 'x', 'c', NULL, 0)")
+        database.commit()
+        [run] = records.read(path).runs
+        self.assertEqual(run.git, ("incomplete", "x", "c", None, False))
+        database.execute("DROP TABLE run_git")
+        database.commit()
+        [run] = records.read(path).runs
+        self.assertIsNone(run.git)
+        database.close()
 
     def test_a_missing_store_is_not_an_error(self):
         """Goal: scenarios can expect that there is no store. Method: a folder without one."""

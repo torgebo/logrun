@@ -12,6 +12,11 @@ name = "logrun"
 path = "src/main.rs"
 test = false
 
+# Starts copies of itself, which must have a single thread. The usual test harness has more.
+[[test]]
+name = "helper"
+harness = false
+
 [features]
 # Makes chosen system and database calls fail, for tests only. Never part of a release build.
 fault_injection = []

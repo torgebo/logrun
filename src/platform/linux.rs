@@ -337,6 +337,148 @@ pub(super) fn disable_crash_dump() -> Result<(), SystemError> {
     Ok(())
 }
 
+/// Lets the kernel kill this process as soon as its parent ends. Returns false if the parent has
+/// ended already.
+pub(super) fn end_with_parent(parent: u32) -> Result<bool, SystemError> {
+    assert!(parent > 0);
+    // SAFETY: this option takes only integers.
+    let result = call(Call::Control, || unsafe {
+        libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) as isize
+    })?;
+    assert_eq!(result, 0);
+    // The parent may have ended before the kernel knew about this.
+    Ok(std::os::unix::process::parent_id() == parent)
+}
+
+/// Closes this descriptor and all with a higher number, whoever has opened them. Afterwards, only
+/// the caller may use descriptors, and only those that are left.
+pub(super) fn close_from(first: RawFd) {
+    assert!(first > libc::STDERR_FILENO, "the standard streams are always open");
+    let flags = 0;
+    // SAFETY: the call takes only integers.
+    let result = call(Call::Control, || unsafe {
+        libc::syscall(libc::SYS_close_range, first, c_int::MAX, flags) as isize
+    });
+    if result.is_ok() {
+        return;
+    }
+    // The call is newer than some supported kernels (Linux 5.9), and containers may refuse it.
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: the structure is writable. If the call fails, the limit stays 0.
+    let result = unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit) };
+    assert_eq!(result, 0, "the limit exists");
+    let end = limit.rlim_cur.min(u64::from(limits::DESCRIPTORS_CLOSED_MAX));
+    for number in first..RawFd::try_from(end).unwrap_or(first) {
+        // SAFETY: the caller uses none of them. Most numbers do not belong to an open file.
+        unsafe { libc::close(number) };
+    }
+}
+
+/// Lets this process and what it becomes use at most this much memory of its own.
+pub(super) fn limit_memory(bytes: u64) -> Result<(), SystemError> {
+    assert!(bytes >= limits::MEBIBYTE);
+    let limit = libc::rlimit { rlim_cur: bytes, rlim_max: bytes };
+    // SAFETY: the structure is valid for reading.
+    let result =
+        call(Call::Control, || unsafe { libc::setrlimit(libc::RLIMIT_DATA, &limit) as isize })?;
+    assert_eq!(result, 0);
+    Ok(())
+}
+
+/// The small programs that the kernel runs for each system call, see linux/filter.h. They work with
+/// one value: load it, compare it and jump over some of the next steps, or answer.
+const LOAD: u16 = 0x20;
+const JUMP_IF_EQUAL: u16 = 0x15;
+#[cfg(target_arch = "x86_64")]
+const JUMP_IF_AT_LEAST: u16 = 0x35;
+const JUMP_IF_BIT_IS_SET: u16 = 0x45;
+const ANSWER: u16 = 0x06;
+
+/// What such a program can load and answer, see linux/seccomp.h. Of an argument, this is the lower
+/// half, because both supported architectures store that first.
+const CALL_NUMBER: u32 = 0;
+const ARCHITECTURE: u32 = 4;
+const FIRST_ARGUMENT: u32 = 16;
+const ALLOW: u32 = 0x7fff_0000;
+const FAIL_WITH: u32 = 0x0005_0000;
+const SECCOMP_MODE_FILTER: c_int = 2;
+
+/// See linux/audit.h.
+#[cfg(target_arch = "x86_64")]
+const OWN_ARCHITECTURE: u32 = 0xc000_003e;
+#[cfg(target_arch = "aarch64")]
+const OWN_ARCHITECTURE: u32 = 0xc000_00b7;
+#[cfg(target_arch = "x86_64")]
+const X32_CALLS_START: u32 = 0x4000_0000;
+
+const fn step(code: u16, k: u32, if_true: u8, if_false: u8) -> libc::sock_filter {
+    libc::sock_filter { code, jt: if_true, jf: if_false, k }
+}
+
+const fn fail_with(error: c_int) -> libc::sock_filter {
+    assert!(error > 0);
+    assert!(error < super::ERROR_NUMBERS_END);
+    step(ANSWER, FAIL_WITH | error.unsigned_abs(), 0, 0)
+}
+
+/// Skips the next step unless the loaded number is this one.
+const fn unless(number: libc::c_long) -> libc::sock_filter {
+    assert!(number >= 0);
+    assert!(number < 1024);
+    step(JUMP_IF_EQUAL, number as u32, 0, 1)
+}
+
+/// Refuses every new process, and allows everything else, also new threads (004/R3).
+static NO_NEW_PROCESSES: &[libc::sock_filter] = &[
+    // The numbers of the calls differ between architectures, and a program can use the calls of
+    // another one.
+    step(LOAD, ARCHITECTURE, 0, 0),
+    step(JUMP_IF_EQUAL, OWN_ARCHITECTURE, 1, 0),
+    fail_with(libc::EPERM),
+    step(LOAD, CALL_NUMBER, 0, 0),
+    #[cfg(target_arch = "x86_64")]
+    step(JUMP_IF_AT_LEAST, X32_CALLS_START, 0, 1),
+    #[cfg(target_arch = "x86_64")]
+    fail_with(libc::EPERM),
+    #[cfg(target_arch = "x86_64")]
+    unless(libc::SYS_fork),
+    #[cfg(target_arch = "x86_64")]
+    fail_with(libc::EPERM),
+    #[cfg(target_arch = "x86_64")]
+    unless(libc::SYS_vfork),
+    #[cfg(target_arch = "x86_64")]
+    fail_with(libc::EPERM),
+    // The kernel does not show what this call is asked for. C libraries use the older one if it
+    // seems to be missing.
+    unless(libc::SYS_clone3),
+    fail_with(libc::ENOSYS),
+    step(JUMP_IF_EQUAL, libc::SYS_clone as u32, 1, 0),
+    step(ANSWER, ALLOW, 0, 0),
+    step(LOAD, FIRST_ARGUMENT, 0, 0),
+    step(JUMP_IF_BIT_IS_SET, libc::CLONE_THREAD as u32, 0, 1),
+    step(ANSWER, ALLOW, 0, 0),
+    fail_with(libc::EPERM),
+];
+
+/// Keeps this process and what it becomes from ever starting another process. Nothing can undo it.
+/// It needs no special rights.
+pub(super) fn forbid_new_processes() -> Result<(), SystemError> {
+    let length = u16::try_from(NO_NEW_PROCESSES.len());
+    assert!(length.is_ok(), "the kernel allows 4096 steps");
+    let program =
+        libc::sock_fprog { len: length.unwrap_or(0), filter: NO_NEW_PROCESSES.as_ptr().cast_mut() };
+    // Without this, the kernel accepts such a program only from an administrator.
+    // SAFETY: this option takes only integers.
+    call(Call::Rule, || unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) as isize })?;
+    // SAFETY: the structure and the steps are valid for reading, and the kernel copies them.
+    let result = call(Call::Rule, || unsafe {
+        let program = &raw const program;
+        libc::prctl(libc::PR_SET_SECCOMP, SECCOMP_MODE_FILTER, program, 0, 0) as isize
+    })?;
+    assert_eq!(result, 0);
+    Ok(())
+}
+
 #[cfg(test)]
 pub(super) fn error_number() -> *mut c_int {
     // SAFETY: the function has no requirements.

@@ -2,7 +2,9 @@
 # Creates the lists of packages of test systems again, which `packages/` contains. This is the only
 # command that gives a test system access to the internet.
 #
-#   tests/system/update_packages NAME... [--arch ARCH]
+#   tests/system/update_packages NAME... [--arch ARCH] [--program PROGRAM]
+#
+# With --program, only this program is added or replaced, and all others stay as they are.
 set -eu
 cd "$(dirname "$0")/../.."
 tests/system/run --list >/dev/null # Provides the programs from Nix.

@@ -32,8 +32,9 @@ check() {
     requirement="$(field "$patch" Requirement)"
 
     rm -rf "${work:?}/$1"
-    mkdir -p "$work/$1"
+    mkdir -p "$work/$1/tests"
     cp -R .cargo Cargo.toml Cargo.lock rust-toolchain.toml src "$work/$1/"
+    cp tests/helper.rs "$work/$1/tests/" # `Cargo.toml` names it, so it has to exist.
     # Without tolerance: a patch that no longer fits must not break something else instead.
     if ! "$programs/patch" -d "$work/$1" -p1 --fuzz=0 --silent <"$patch"; then
         missed "$1: the patch does not fit the source code any more"
