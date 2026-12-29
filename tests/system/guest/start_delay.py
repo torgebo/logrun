@@ -6,8 +6,8 @@ can be read there afterwards.
 
 As soon as FILE exists, it starts `cat a`, which should hang, and then runs the command ten times
 without the lookup and ten times with it, in turns. It prints the milliseconds until each one has
-written something, and its status. The last line is the state of `cat`: `D` means that it waits for
-a disk."""
+written something, and its status. The last line is the state of `cat`, where `D` means that it
+waits for a disk, and for how many milliseconds the computer has denied this system a processor."""
 
 import os
 import subprocess
@@ -26,14 +26,21 @@ def measure(settings):
     return f"{duration_ms:.1f} {child.wait()}"
 
 
+def denied_ms():
+    with open("/proc/stat") as facts:
+        return 1000 * int(facts.readline().split()[8]) // os.sysconf("SC_CLK_TCK")
+
+
 while not os.path.exists(sys.argv[1]):
     time.sleep(0.05)
 # Without the streams of the connection, which would otherwise stay open as long as it hangs.
 other = subprocess.Popen(["cat", "a"], stdin=NOWHERE, stdout=NOWHERE, stderr=NOWHERE)
+before_ms = denied_ms()
 for _ in range(10):
     print(measure({"LOGRUN_GIT_WAIT_MS_MAX": "0"}), measure({}), flush=True)
+denied = denied_ms() - before_ms
+state = "ended"
 if other.poll() is None:
     with open(f"/proc/{other.pid}/stat") as facts:
-        print(facts.read().rpartition(") ")[2].split()[0], flush=True)
-else:
-    print("ended", flush=True)
+        state = facts.read().rpartition(") ")[2].split()[0]
+print(state, denied, flush=True)

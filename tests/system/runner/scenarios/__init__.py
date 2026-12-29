@@ -25,6 +25,8 @@ class Scenario:
     store_disk: bool = False  # Mounts the store disk before the first part.
     packages: tuple = ()  # Names of the supplier's programs that are installed first.
     depends_on_time: bool = False
+    # Measures milliseconds: runs after the others, with processors that no other machine uses.
+    needs_quiet: bool = False
     machines: int = 1
     duration_s: int = 30  # Roughly, on a busy computer. Longer ones start earlier.
     # Returns the full name of another system that the scenario needs as well, or None.

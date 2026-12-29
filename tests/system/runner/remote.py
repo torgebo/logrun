@@ -149,6 +149,12 @@ class Running:
     def is_running(self):
         return self._process.poll() is None
 
+    def has_ended_by(self, elapsed_s):
+        """Waits for the end, but at most until this moment."""
+        while self._end_s is None and self.elapsed_s() < elapsed_s:
+            time.sleep(limits.POLL_PAUSE_S)
+        return self._end_s is not None
+
     def output(self):
         """What has arrived on stdout so far."""
         return bytes(self._data["stdout"])

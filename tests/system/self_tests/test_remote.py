@@ -61,6 +61,15 @@ class RemoteTest(RunnerTest):
         running.kill()
         self.remote().start("exit 3").wait_for_output()  # Returns, because nothing can follow.
 
+    def test_a_scenario_can_wait_for_an_end_that_may_not_come(self):
+        """Goal: a scenario can act if a command takes too long, without ending it. Method: one that
+        ends in time, and one that does not."""
+        self.assertTrue(self.remote().start("exit 3").has_ended_by(5))
+        running = self.remote().start("sleep 1; exit 3")
+        self.assertFalse(running.has_ended_by(0.3))
+        self.assertLess(running.elapsed_s(), 0.9)
+        self.assertEqual(running.wait().status, 3)
+
     def test_times_do_not_depend_on_the_scenario(self):
         """Goal: a slow action of the scenario does not make the tool look slow. Method: output at
         0.2 and 0.4 seconds, while the scenario does nothing for one second."""

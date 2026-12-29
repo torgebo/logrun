@@ -294,6 +294,9 @@ These three can be changed with the settings above. The following are fixed:
 - If the disk of the store hangs, or is so slow that saving takes longer than the 5 seconds for
   storage, the tool ends only when the save in progress is finished. The output, the warning and the
   exit status are right, and the output is held up for at most 5 seconds.
+- If the disk of the store fails during a run, there may be no warning, and the record can be lost.
+  Some systems report such a failure only when `logrun` waits until its data is on the disk. As a
+  rule, it does that only after more than 4 MiB of output, in a pause or, up to 8 MiB, at the end.
 - A record also stays `unfinished` if storage failed and could not be reached again before the end
   of the tool.
 - The first output of the very first run waits until the new store is safely on disk, which took up
@@ -306,6 +309,8 @@ These three can be changed with the settings above. The following are fixed:
   `.backup` command of `sqlite3`.
 - With about 100,000 files or more in a Git repository, or shortly after the computer has been
   started, the 100 ms for Git information may not be enough. The commit is recorded all the same.
+- The command starts at the latest 10 ms after the time limit for Git information. On a very busy
+  computer it can be later, because `logrun` itself then has to wait for a processor.
 - With a Git older than 2.18, or a `git` that is a shell script and needs other programs, `modified`
   and `untracked` are unknown.
 - Many short runs in a large repository take noticeably longer, for example if a build calls

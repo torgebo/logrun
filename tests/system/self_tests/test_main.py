@@ -172,6 +172,26 @@ class MainTest(RunnerTest):
         self.assertEqual(pool.machines_at_once(3, 99_999, 8, is_emulated=True), (3, ""))
         self.assertEqual(pool.machines_at_once(None, 99_999, 1, is_emulated=True), (1, ""))
 
+    def test_a_scenario_that_needs_quiet_has_its_processors_for_itself(self):
+        """Goal: other machines do not falsify a measurement in milliseconds. Method: record what is
+        started together and how many at once, and the numbers for several computers."""
+        entries = [example("C01", needs_quiet=True), example("C02"), example("C03")]
+        groups = []
+
+        def record(tasks, slots, finish):
+            groups.append(([task.argument.scenario.identifier for task in tasks], slots))
+
+        with unittest.mock.patch.object(pool, "run", record), \
+                unittest.mock.patch.object(pool, "processors", lambda: 8), \
+                unittest.mock.patch.object(pool, "free_memory_mib", lambda: 99_999):
+            self.run_all(job_passes, *entries)
+        self.assertEqual(groups, [(["C02", "C03"], 8), (["C01"], 4)])
+        self.assertEqual(self.run_all(job_passes, *entries)[0], main.PASSED)
+        self.assertEqual(limits.MACHINE_PROCESSORS, 2)
+        self.assertEqual([pool.quiet_machines(8, number) for number in (1, 2, 7, 8, 64)],
+                         [1, 1, 3, 4, 8])
+        self.assertEqual([pool.quiet_machines(number, 8) for number in (1, 3)], [1, 3])
+
     def test_large_scenarios_wait_for_room(self):
         """Goal: a scenario with two machines counts twice. Method: record what runs together."""
         entries = [example("C01", machines=2), example("C02"), example("C03")]

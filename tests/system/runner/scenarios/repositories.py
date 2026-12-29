@@ -333,7 +333,8 @@ def stopped_disk(context):
         found = running.wait().stdout.decode().split("\n")[1:-1]
     finally:
         guest.disk.resume()
-    context.evidence("another program waits for the disk (D)", found[-1] == "D", found[-1])
+    state, denied_ms = found[-1].split()
+    context.evidence("another program waits for the disk (D)", state == "D", state)
     runs = [entry.split() for entry in found[:-1]]
     context.expect("004/FR-008", "status of each command", [["3", "3"]] * 10,
                    [run[1::2] for run in runs])
@@ -342,7 +343,8 @@ def stopped_disk(context):
     delay_ms = with_ms - without_ms
     context.require_time("004/FR-008", f"delay of at most {LIMIT_MS + TOLERANCE_MS} ms",
                          delay_ms <= LIMIT_MS + TOLERANCE_MS, f"{delay_ms:.1f} ms")
-    context.notes.append(f"start after {with_ms:.1f} ms, {without_ms:.1f} ms without the lookup")
+    context.notes.append(f"start after {with_ms:.1f} ms, {without_ms:.1f} ms without the lookup, "
+                         f"processor denied for {denied_ms} ms")
     unknown = ("incomplete", "the time limit was reached", None, None, None)
     off = ("off", None, None, None, None)
     context.expect("004/FR-005", "records", [("complete", off), ("complete", unknown)] * 10,
@@ -371,5 +373,6 @@ SCENARIOS = (
     scenarios.Scenario(
         "C31", "repository on a stopped disk", ("004/FR-005", "004/FR-008"),
         (scenarios.Part("disk stops before the run", stopped_disk),),
-        store_disk=True, packages=("git",), depends_on_time=True, duration_s=30),
+        store_disk=True, packages=("git",), depends_on_time=True, needs_quiet=True,
+        duration_s=30),
 )

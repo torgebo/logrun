@@ -24,12 +24,12 @@ called by its full path, because not every system searches this folder.
 |----|--------|----------|----------|
 | C01 | The store disk has 8 MiB left, and a command prints 32 MiB. The same with a quota of 8 MiB for `tester` | `df` or the quota shows no space left | Warning. The record is not `complete`. After space is made, new runs are recorded |
 | C02 | Store on a disk mounted read-only. Store in a folder of the administrator | Creating a file there fails for `tester` | Warning with the reason in words, no record |
-| C03 | Errors for all writes are switched on during a run that prints 10 MB with pauses, so that the tool has to sync, and off after it | The kernel reports write errors for the disk | Warning with the reason in words. After the disk is mounted again, the store opens, and the record is missing or not `complete` |
-| C04 | The disk stops for 2 seconds during a run that prints 10 MB with pauses. In a second run, it stops for 15 seconds | The runner has the confirmation of both pause and resume, and a thread of the tool waits for the disk | 2 seconds: `complete`. 15 seconds: all output arrives and the warning appears within 5 seconds of extra time, and the record is not `complete`. The tool ends with the right status within 2 seconds after the disk responds again (known limit, [research.md](../research.md), R9). In emulation, the first stop also lasts longer than 5 seconds, because every command there takes many. Then the same is expected as in the second run |
+| C03 | Errors for all writes are switched on during a run that prints 10 MB with a pause of 3 seconds in the middle, in which the tool has to sync, and off after it. Without such a pause, some systems do not report the failure (known limit, [research.md](../research.md), R17) | The kernel reports write errors for the disk | Warning with the reason in words. After the disk is mounted again, the store opens, and the record is missing or not `complete` |
+| C04 | The disk stops for 2 seconds during the same run as in C03. In a second run, it stops for 15 seconds | The runner has the confirmation of both pause and resume, and a thread of the tool waits for the disk | 2 seconds: `complete`. 15 seconds: all output arrives and the warning appears within 5 seconds of extra time, and the record is not `complete`. The tool ends with the right status within 2 seconds after the disk responds again (known limit, [research.md](../research.md), R9). The time in which the computer saves the data of this disk does not count, because all test systems share the computer's disk. In emulation, the first stop also lasts longer than 5 seconds, because every command there takes many. Then the same is expected as in the second run |
 | C05 | Three finished runs, then `sync`, then a power failure during a fourth | The identifier of the system start has changed, and a file written just before without `sync` is gone or empty | The three records are unchanged, the fourth is missing or not `complete`, and a new run is recorded |
 | C06 | Runs with a store on the system's default file system and on one in memory, 20 at once on each | The type of the file system is the expected one | 20 records on each |
 | C07 | 100 runs at once, without an existing store | There was no store, and all 100 ran at the same time | 100 records, one store. In emulation, each run is complete or reported as too slow |
-| C28 | Store at its size limit, then `sync`. Disk limited to 1 MB/s, three runs with 8 MiB each. Then full speed and two more runs | Writing 4 MiB directly takes more than 3 seconds | The output is held up for at most 5 seconds. The tool ends with the right status, at the latest when the save in progress is finished (known limit, [research.md](../research.md), R9). At the end, the store is within its limit |
+| C28 | Store at its size limit, then `sync`. Disk limited to 1 MB/s, one run with a pause of 2 seconds, in which the tool merges the log, and three with 8 MB each. If a run takes 30 seconds, the disk gets fast again for its end. Then full speed and two more runs | Writing 4 MiB directly takes more than 3 seconds | The output is held up for at most 5 seconds. At most one warning, that storage held the command up. The tool ends with the right status, at the latest when the save in progress is finished (known limit, [research.md](../research.md), R9), so at most 10 seconds after the disk is fast again. At the end, the store is within its limit |
 
 ## Processes, sessions and services
 
@@ -68,7 +68,8 @@ called by its full path, because not every system searches this folder.
 ## Git repositories
 
 The supplier's Git is the witness. The tool gets more time than its default for the lookup, except in C31,
-because how long it takes on a busy test system says nothing.
+because how long it takes on a busy test system says nothing. C31 measures milliseconds. It therefore runs
+after all other scenarios, on so few machines at once that each has its processors for itself.
 
 | ID | Action | Evidence | Expected |
 |----|--------|----------|----------|

@@ -123,6 +123,7 @@ A developer runs a command in a Git repository and does not want Git information
 - **Repository of which some content is only on a server**: the tool fetches nothing. If `modified` cannot be determined without it, it is unknown.
 - **File whose state can only be determined by an external program (a filter such as Git LFS or git-crypt)**: that program is not started, whoever has set it up. `modified` is unknown, unless another change already makes it true. This only concerns files with a new time stamp and an unchanged size, because Git recognizes any other change without the program.
 - **Repository on a disk that is slow or does not answer**: the time limit applies there too.
+- **Very busy computer**: the command can start later than 10 milliseconds after the time limit, because the tool itself has to wait for a processor. This is a known limit.
 - **Repository changes while the tool looks**: the record can show the state before or after that change, but never a commit that was not checked out.
 - **Command that cannot be started**: the failed attempt is recorded with Git information as well.
 - **Command that itself uses the tool**: each record holds the Git information of its own working directory and start time.
@@ -193,7 +194,7 @@ With the flag `--no-git`:
 
 - **SC-001**: In a suite of at least 20 repository states, covering all edge cases above that concern the repository, commit, `modified` and `untracked` match what Git itself reports in 100% of the cases, or are unknown where this specification says so.
 - **SC-002**: The comparison suite of spec 001 (001/SC-001) passes completely inside a clean, a changed and a damaged repository, and also with the flag `--no-git`.
-- **SC-003**: Outside a repository, a short command takes at most 1 millisecond longer (median) than with the previous version. In a repository with 10,000 tracked files, the tool still adds less than 25 milliseconds (001/SC-004). In no repository does the lookup delay the start by more than its limit plus 10 milliseconds.
+- **SC-003**: Outside a repository, a short command takes at most 1 millisecond longer (median) than with the previous version. In a repository with 10,000 tracked files, the tool still adds less than 25 milliseconds (001/SC-004). In no repository does the lookup delay the start by more than its limit plus 10 milliseconds, as long as the tool does not have to wait for a processor on a busy computer.
 - **SC-004**: After 100 runs in a repository, all of its files are byte-for-byte unchanged, and 100 out of 100 commits made at the same time as a run succeed.
 - **SC-005**: In a repository that names a program in every setting and hook that Git would use when asked for the state, the tool starts none of them.
 - **SC-006**: After the new version has used a store with 1,000 runs of the previous version, all 1,000 records are unchanged. After a forced end during the preparation, the store is usable and complete in 50 out of 50 trials. The previous version can record into the store afterwards.

@@ -48,7 +48,8 @@ A value outside this range is a mistake: status 125, and nothing is started or r
 ## Behaviour
 
 - There are no messages about the Git information, whatever happens. The reason is in the record.
-- The command starts at the latest 10 ms after the time limit.
+- The command starts at the latest 10 ms after the time limit, unless the computer is very busy, see
+  [known limits](#known-limits).
 - Nothing in the repository changes, and no program is started except `git` itself. The network is not
   used.
 - If a signal ends `logrun` during the lookup, the command is not started, and there is no record.
@@ -67,6 +68,10 @@ A value outside this range is a mistake: status 125, and nothing is started or r
 
 - With about 100,000 files or more, or shortly after the computer has been started, the time limit may not
   be enough. The commit is recorded all the same.
+- On a very busy computer, the command can start more than 10 ms after the time limit. `logrun` needs up
+  to 5 of these 10 ms to end the lookup. If it has to wait longer than the rest for a processor, it cannot
+  start the command in time. With the limit of 100 ms, starts in a test took up to 128 ms on a busy
+  computer, and 107 to 109 ms otherwise.
 - With Git older than 2.18, `modified` and `untracked` are unknown.
 - If `git` is a shell script that needs other programs, the information is unknown.
 - Many short runs in a large repository take noticeably longer, for example if a build calls `logrun` for

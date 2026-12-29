@@ -136,7 +136,7 @@ and C28 in them. The results are under [Trial](#trial).
   outside the test system:
 
 ```text
-test system → pause → error → cache → file
+test system → pause → error → cache → log → file
 ```
 
 | Fault | How | Corner cases |
@@ -152,6 +152,8 @@ test system → pause → error → cache → file
 - **Two settings matter**: The emulator must pass errors on (`werror=report`), because by default it
   stops the machine when the disk is full. The disk must be connected as `virtio-blk`, which waits for a
   silent disk without a time limit.
+- **The log** ([log filter](https://manpages.debian.org/trixie/nbdkit/nbdkit-log-filter.1.en.html))
+  shows when the disk of the computer was busy with the file. C04 needs that to judge the end of the tool.
 - **Why a disk of its own**: If the system's disk hangs, the command hangs too, also in a direct run.
 - **Alternatives**: `dmsetup` inside the test system can do some of this, but is not installed
   everywhere and needs other commands on each system.
@@ -300,6 +302,35 @@ test system → pause → error → cache → file
   `tests/system/COVERAGE.md` from this and from the lists in both specifications. A test fails if the
   file is out of date or a requirement is neither checked nor listed with a reason.
 
+### R17. A failing disk does not always lead to a warning
+
+- **Finding**: In the eighth run of a series of complete runs on 29 December 2026, C03 failed on Debian 12.
+  The disk had failed, the record was lost, and there was no warning, although 001/FR-021 demands one.
+- **Cause**: The tool writes into the memory of the kernel and syncs only when it merges the log. The log
+  has to be larger than 4 MiB for that, and no output may be waiting. The tool saves output after 0.25
+  seconds. If the next output comes after 0.3 seconds, as in C03 until then, a short delay is enough to
+  miss the pause. If it misses all of them, it never syncs. At the end, it only merges logs of 4 to 8 MiB.
+- **Not all systems need a sync** to report the failure. Five runs on each, in which the disk failed after
+  0.5 seconds. "Silent" means without a warning:
+
+| System | Small run silent | 10 MB with pauses of 0.2 s silent | Record after a silent run |
+|--------|------------------|-----------------------------------|---------------------------|
+| Debian 12 | 2 of 2 | 1 of 3 | lost |
+| Ubuntu 22.04 | 2 of 2 | 3 of 3 | lost |
+| AlmaLinux 8 | 2 of 2 | 2 of 3 | complete |
+| AlmaLinux 10 | 2 of 2 | 2 of 3 | complete |
+| openSUSE Leap 16.1 | 2 of 2 | 3 of 3 | complete |
+| Alpine 3.22 and 3.25, Debian 13, Fedora 45, NixOS 26.11, Ubuntu 26.04 | none of 12 | none of 18 | – |
+
+- **Decision** of the requester on 29 December 2026: a known limit for now. The correction is part of
+  [spec 005](../005-slow-disks/spec.md) (User Story 3), because it needs the same change as slow disks: a
+  sync that does not hold the tool up. The plan records it as an exception.
+- **Consequence for C03**: The output now has a pause of 3 seconds after the first 5 MB, which the tool
+  cannot miss. A warning is always demanded, as before. On the five systems with silent runs, all 45 runs
+  of a trial had a warning, also those with short pauses of 0.2 seconds and with a disk that failed later.
+  C04 uses the same command, because it has to show a thread that waits for the disk. C03 no longer finds
+  a missing warning by chance. That is up to the scenarios of spec 005.
+
 ## Trial
 
 On 27 December 2026, with the release build of commit `28d4499`, on the developer's computer (8 cores),
@@ -348,7 +379,8 @@ The same setup description and the same scenarios worked without changes.
   the comparison said "same". The runner therefore sends the status separately.
 - **The scenarios have to force a sync.** During a run, the tool only waits for the disk when it creates
   the store or merges the log. With little output, a hanging or failing disk goes unnoticed, and the
-  scenario would test nothing. C03 and C04 therefore print 10 MB with pauses.
+  scenario would test nothing. C03 and C04 therefore print 10 MB with pauses, one of them 3 seconds long
+  (R17).
 - **The state of the threads is read from `/proc/*/task/*/stat`.** `pidof` on AlmaLinux 8 no longer
   lists the tool once its main thread has ended, and its kernel does not name what a thread waits for.
   State `D` of the storage thread was visible on both systems.
@@ -410,6 +442,53 @@ The same setup description and the same scenarios worked without changes.
     showed `$ ^C`. The kernel first sends the signal and then shows the key, so the shell can be faster if
     the virtual machine loses its processor in between. In 400 attempts on the developer's computer, this
     did not happen. The runner now accepts a prompt followed by `^C` or `^Z`.
+- **Other test machines falsified the measurement of C31**, which showed on 29 December 2026 in the seventh
+  of ten complete runs. On AlmaLinux 8, the command started 111.6 ms later than without the lookup, and
+  110 ms are allowed. The other 76 values of these seven runs were between 99.4 and 105.9 ms.
+  - The tool needs about 105 ms on AlmaLinux, Fedora and openSUSE: 100 ms until the time limit, and 5 ms in
+    which it waits for the end of a helper that cannot be ended while the disk stands still. 5 ms are left
+    for everything else.
+  - Eight machines with two processors each share the 8 processors of the computer. In a repetition, the
+    computer denied AlmaLinux 8 a processor for 140 ms during the measurement, and single starts took up to
+    128 ms. Where nothing was denied, single starts on these systems took 107 to 109 ms.
+  - **Correction**: C31 now runs after all other scenarios, on four machines at once instead of eight. The
+    speed test of the same limit in `tests/performance.rs` needs a quiet computer as well. The tool and the
+    allowed 110 ms are unchanged. All 44 values of four repetitions were between 99.6 and 105.3 ms. The
+    scenario notes how long a processor was denied. It still fails with a tool that waits 10 ms longer.
+  - On a very busy computer, the command can therefore start more than 10 ms after the time limit. A program
+    that is denied the processor cannot prevent that.
+- **C28 did not allow for the whole known limit on slow disks** (R9). In the sixth run of the next series of
+  complete runs, a run on NixOS was still going after 60 seconds, when the scenario gave up. The other
+  426 of these runs, in 13 complete runs, ended after at most 20.1 seconds.
+  - On all systems, the nine quick runs before leave 60 to 80 MiB in the write-ahead log. A run merges it
+    during a pause in its output, once it has lasted 10 ms for each MiB, here about 0.8 seconds. The runs of
+    C28 usually finish printing after 0.3 seconds. This one was probably held up for a moment and got that
+    far, so it had to save the whole log at 1 MB/s. This was not seen directly, but a command that pauses on
+    purpose shows the same: it took 70.5 seconds, with the same warning.
+  - There, the tool did what the known limit says: output and status were right, there was one warning, and
+    it ended when the save was finished.
+  - The next run with a pause starts the merge again from the beginning, because the tool has ended before
+    it could note that the log is merged. On three systems, three such runs in a row all took 30 seconds,
+    until the disk was fast again, and had an incomplete record. This goes on until a run lasts long enough
+    for the whole merge, or the disk is faster. The known limit does not say so yet.
+  - **Correction**: C28 now takes this path every time, with a command that pauses for 2 seconds. After 30
+    seconds, the disk gets fast again, and the tool has to end within 10 seconds. C28 now also checks that
+    there is no other message than the one about slow storage. The rule for the output is unchanged.
+- **C04 counted the time that the computer itself needed.** In the first run of the next series, on
+  29 December 2026, the tool on Debian 12 ended 2.3 seconds after the silent disk was back, and 2 seconds
+  are allowed. The other ten systems kept the limit, and the computer was quiet.
+  - After the silence, the tool cannot end before the save in progress is finished (R9). On Debian 12, that
+    takes up to four syncs in a row. Each of them reaches the disk of the computer, which all test systems
+    share.
+  - In 132 repetitions, also with the command that C04 used before, the end came after at most 0.43 seconds.
+    In the same phase of a complete run, a single small sync on the computer's disk took up to 0.8 seconds,
+    and 0.004 seconds in the middle. Several of these in a row explain 2.3 seconds. For the failed run
+    itself, this cannot be shown any more, because nothing was measured there.
+  - With the computer's disk busy on purpose, the end came up to 1.13 seconds late, 1.09 of them for saving.
+    The tool itself needed 0.01 to 0.04 seconds in all five attempts.
+  - **Correction**: C04 leaves out the time in which the computer was saving data of the test disk, and
+    notes it. The limit of 2 seconds for the tool is unchanged. A faulty version that ends 3 seconds late
+    is noticed.
 - **100 runs at once are too slow in emulation for the time limits of the tool**, so C07 and C30 do not
   judge these limits there (FR-013). They still check that each run is either complete or reported with one
   of the two time limits as the reason, and that no record is wrong. C30 lacked this rule and failed in its

@@ -38,6 +38,11 @@ def machines_at_once(wanted, free_mib, processors, *, is_emulated=False):
     return by_memory, text + f"because {free_mib / 1_024:.0f} GB of memory are free."
 
 
+def quiet_machines(slots, processors):
+    """How many of the machines have a processor of the computer for each of their own."""
+    return min(slots, max(1, processors // limits.MACHINE_PROCESSORS))
+
+
 def run(tasks, slots, finish):
     """Runs all tasks in their order. Calls `finish(task, worker, is_late)` after each one.
 

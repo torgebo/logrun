@@ -10,18 +10,21 @@ FOLDER = f"{STORE_FOLDER}/s"
 STORE = f"{FOLDER}/logrun.db"
 ENV = {"LOGRUN_STORE_PATH": STORE}
 
-# 1 MB every 0.3 seconds. The log of the database passes 4 MiB and is merged in a pause, which
-# forces the kernel to wait for the disk. Without that, it would only fill its memory.
+# 5 MB, a long pause, and 5 MB again. The log of the database passes 4 MiB and is merged in a pause,
+# which forces the kernel to wait for the disk. Without that, it would only fill its memory. The
+# tool saves output after 0.25 seconds, so it can miss the short pauses, but not the long one.
 DATA = "/tmp/data"
-MUCH = ("sh", "-c", f"for i in 0 1 2 3 4 5 6 7 8 9; do cat {DATA}; sleep 0.3; done; exit 3")
+FIVE_MB = f"for i in 0 1 2 3 4; do cat {DATA}; sleep 0.3; done"
+MUCH = ("sh", "-c", f"{FIVE_MB}; sleep 3; {FIVE_MB}; exit 3")
 TROUBLE_AFTER_OUTPUT_S = 0.5  # By then the store is open, and its log is not yet merged.
 LINES = ("sh", "-c", "i=0; while [ $i -lt 2000 ]; do echo line $i; sleep 0.01; i=$((i+1)); done")
 SMALL = ("sh", "-c", "echo small; exit 4")
 
 STORAGE_WAIT_S_MAX = 5  # 001/FR-022
-HELD_UP = "is incomplete: storage held the command up for more than"
+TOO_SLOW = "storage held the command up for more than"
+HELD_UP = f"is incomplete: {TOO_SLOW}"
 TIMING_TOLERANCE_S = 1  # For the connection and a busy computer.
-END_AFTER_DISK_S_MAX = 2  # The known limit on hanging disks.
+END_AFTER_DISK_S_MAX = 2  # The known limit on hanging disks, without the time for saving.
 
 
 def _make_data(context):
@@ -147,7 +150,9 @@ def folder_of_administrator(context):
 
 def disk_errors(context):
     """Goal: a disk that fails during a run costs the record, and the store opens afterwards.
-    Method: while it prints, every write to the disk begins to fail. Then mount it again."""
+    Method: while it prints, every write to the disk begins to fail. Then mount it again. The output
+    has a pause in which the tool waits for the disk. Without one, some systems do not tell the tool
+    about the failure (known limit)."""
     guest, remote = context.machine, context.remote
     _make_data(context)
     context.compare(SMALL, store=STORE)
@@ -181,7 +186,8 @@ done 2>/dev/null | sort | uniq -c
 
 
 def _hanging_disk(context, hold_s):
-    """Runs a command while the disk does not answer for a time. Returns both outcomes."""
+    """Runs a command while the disk does not answer for a time. Returns both outcomes, when the
+    disk was back, and how long this computer then needed for its data until the tool ended."""
     guest = context.machine
     _make_data(context)
     context.run(SMALL, tool=True, env=ENV)
@@ -196,19 +202,20 @@ def _hanging_disk(context, hold_s):
         running.sleep_until(paused_s + hold_s)
     finally:
         guest.disk.resume()
-    resumed_s = running.elapsed_s()
+    resumed_s, resumed_at_s = running.elapsed_s(), time.time()
     context.evidence("a thread of the tool waits for the disk (D)", "D" in states, states)
     held_s = resumed_s - paused_s
     context.evidence("seconds until the disk was back", held_s >= hold_s, f"{held_s:.1f}")
     tool = compare.outcome(running.wait())
     context.expect_same(direct, tool)
-    return direct, tool, resumed_s
+    ended_at_s = resumed_at_s + max(0, tool.times.end_s - resumed_s)
+    return direct, tool, resumed_s, guest.disk.saving_s(resumed_at_s, ended_at_s)
 
 
 def disk_hangs_for_2_s(context):
     """Goal: a disk that hangs for less than the allowed time costs nothing but time.
     Method: the disk stops for 2 seconds while the tool waits for it."""
-    _, tool, _ = _hanging_disk(context, 2)
+    _, tool, _, _ = _hanging_disk(context, 2)
     if context.is_emulated and tool.messages:
         # There, even to look at the threads takes longer than the tool waits for the disk.
         context.expect_warning(tool, HELD_UP)
@@ -223,8 +230,10 @@ def disk_hangs_for_2_s(context):
 
 def disk_hangs_for_15_s(context):
     """Goal: after 5 seconds of waiting, the output goes on without a record.
-    Method: the disk stops for 15 seconds. The end has to wait for the disk (known limit)."""
-    direct, tool, resumed_s = _hanging_disk(context, 15)
+    Method: the disk stops for 15 seconds. The end has to wait for the disk (known limit). What
+    the disk of this computer needs to save the data does not count, because other test systems use
+    it as well."""
+    direct, tool, resumed_s, saving_s = _hanging_disk(context, 15)
     allowed_s = direct.times.end_s + STORAGE_WAIT_S_MAX + TIMING_TOLERANCE_S
     for name in ("stdout", "stderr"):
         arrivals = getattr(tool.times, f"{name}_arrivals")
@@ -234,8 +243,10 @@ def disk_hangs_for_15_s(context):
                              times and times[-1] <= allowed_s, times[-1:])
     context.expect_warning(tool, HELD_UP)
     late_s = tool.times.end_s - resumed_s
-    context.require_time("001/FR-022", f"end {END_AFTER_DISK_S_MAX} s after the disk is back",
-                         late_s <= END_AFTER_DISK_S_MAX, f"{late_s:.1f} s")
+    context.require_time("001/FR-022", f"end {END_AFTER_DISK_S_MAX} s after the disk is back, "
+                         f"without {saving_s:.1f} s of saving",
+                         late_s - saving_s <= END_AFTER_DISK_S_MAX, f"{late_s:.1f} s")
+    context.notes.append(f"end {late_s:.2f} s after the disk was back, {saving_s:.2f} s of saving")
     _expect_not_complete(context, context.records(STORE), "on a hanging disk")
 
 
@@ -363,19 +374,49 @@ def hundred_runs(context):
 
 
 SLOW_BYTES_PER_S = 1_000_000
-SLOW_RUN_S_MAX = 60
+# Most runs end earlier, but the save in progress can be as large as the store.
+SLOW_RUN_S_MAX = 30
+END_AFTER_SLOW_DISK_S_MAX = 10  # For what is left of that save.
 STORE_MIB_MAX = 84
 SMALL_STORE = {**ENV, "LOGRUN_STORE_SIZE_MIB_MAX": STORE_MIB_MAX, "LOGRUN_HEAD_SIZE_MIB_MAX": 8,
                "LOGRUN_TAIL_SIZE_MIB_MAX": 1}
 EIGHT_MB = ("sh", "-c", f"for i in 1 2 3 4 5 6 7 8; do cat {DATA}; done; exit 3")
+WITH_PAUSE = ("sh", "-c", f"cat {DATA}; sleep 2; exit 3")
+
+
+def _run_on_slow_disk(context, words):
+    """The output is on time, and the tool ends at the latest when the disk has finished the save in
+    progress (known limit). If that takes long, the disk gets fast again."""
+    guest, direct = context.machine, context.run(words, tool=False)
+    running = context.start(words, tool=True, env=SMALL_STORE)
+    is_late = not running.has_ended_by(SLOW_RUN_S_MAX)
+    freed_s = running.elapsed_s()
+    if is_late:
+        guest.limit_disk_speed(0)
+    tool = compare.outcome(running.wait())
+    guest.limit_disk_speed(SLOW_BYTES_PER_S)
+    context.expect_same(direct, tool)
+    if tool.messages:  # If even the store could not be opened in time, there is no record.
+        context.expect_warning(tool, TOO_SLOW)
+    last_s, end_s = tool.times.stdout_arrivals[-1][0], tool.times.end_s
+    allowed_s = direct.times.end_s + STORAGE_WAIT_S_MAX + TIMING_TOLERANCE_S
+    context.require_time("001/FR-022", f"output within {allowed_s:.1f} s", last_s <= allowed_s,
+                         f"{last_s:.1f} s")
+    if is_late:
+        allowed_s = freed_s + END_AFTER_SLOW_DISK_S_MAX
+        context.require_time("001/FR-022", f"end within {allowed_s:.1f} s", end_s <= allowed_s,
+                             f"{end_s:.1f} s")
+    context.notes.append(f"output {last_s:.1f} s, end {end_s:.1f} s"
+                         + ", with a warning" * len(tool.messages)
+                         + f", disk fast again after {freed_s:.1f} s" * is_late)
 
 
 def slow_disk(context):
     """Goal: a very slow disk holds the output up for at most 5 seconds, although the tool has to
-    delete old runs. Method: a store at its limit, and a disk that writes 1 MB in a second."""
+    delete old runs. Method: a store at its limit with a large log, and a disk that writes 1 MB in a
+    second. During a pause in the output, the tool merges the log. Without one, it has no time."""
     guest, remote = context.machine, context.remote
     _make_data(context)
-    direct = context.run(EIGHT_MB, tool=False)
     for _ in range(9):
         context.run(EIGHT_MB, tool=True, env=SMALL_STORE)
     remote.check("sync")
@@ -384,15 +425,8 @@ def slow_disk(context):
     remote.check(f"dd if=/dev/zero of={STORE_FOLDER}/probe bs=1048576 count=4 conv=fsync")
     seconds = time.monotonic() - start
     context.evidence("seconds for 4 MiB", seconds > 3, f"{seconds:.1f}")
-    for _ in range(3):
-        running = context.start(EIGHT_MB, tool=True, env=SMALL_STORE)
-        tool = compare.outcome(running.wait(SLOW_RUN_S_MAX))
-        context.expect_same(direct, tool)
-        last_s = tool.times.stdout_arrivals[-1][0]
-        allowed_s = direct.times.end_s + STORAGE_WAIT_S_MAX + TIMING_TOLERANCE_S
-        context.require_time("001/FR-022", f"output within {allowed_s:.1f} s", last_s <= allowed_s,
-                             f"{last_s:.1f} s")
-        context.notes.append(f"output {last_s:.1f} s, end {tool.times.end_s:.1f} s")
+    for words in (WITH_PAUSE, EIGHT_MB, EIGHT_MB, EIGHT_MB):
+        _run_on_slow_disk(context, words)
     guest.limit_disk_speed(0)
     for _ in range(2):
         context.run(EIGHT_MB, tool=True, env=SMALL_STORE)

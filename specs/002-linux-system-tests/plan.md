@@ -14,7 +14,9 @@ use the hardware support for virtual machines on this computer
 
 Planning has found a fault in the tool: if the disk with the store hangs or is very slow, the tool
 cannot end before the disk has finished the save in progress, although spec 001 allows 5 seconds (R9).
-The requester has decided to keep this as a documented known limit.
+The requester has decided to keep this as a documented known limit. The complete runs have found a second
+fault: some systems do not tell the tool that the disk has failed. It is a known limit as well until
+spec 005 is implemented (R17).
 
 A prototype has tried the design on real virtual machines with Alpine 3.25 and with AlmaLinux 8 and its
 old kernel 4.18, including a hanging disk, write errors and a power failure. The tool worked on both
@@ -162,7 +164,8 @@ without Nix (FR-008). `src/` changes only if a scenario finds a fault (FR-018).
    progress bar (FR-022).
 4. The runner prepares images that are new (R6).
 5. Scenarios run on as many machines at once as memory and processor allow. C25 comes first, then the
-   longest ones.
+   longest ones. C31 measures milliseconds and comes last, on so few machines that each has its processors
+   for itself.
 6. Each scenario gets a new machine, copies the program file into it, compares the checksum, and does
    its work.
 7. The runner writes the result, deletes the machine, and at the end prints the summary.
@@ -230,3 +233,4 @@ the test system needs no database client, and the check does not depend on the t
 | Violation | Why Needed | Simpler Alternative Rejected Because |
 |-----------|------------|-------------------------------------|
 | A fault of the tool that planning has found is not corrected at once (Principle I): on a hanging or very slow disk, it ends only when the save in progress is finished (R9) | Decided by the requester on 27 December 2026 (FR-018). Output, warning and status are right, only the end comes late. It becomes a documented known limit that C04 and C28 check | There is no small correction: the kernel does not let a program end while one of its threads is in such a write. A separate storage process would change the central parts of the tool and Principle VI |
+| A second fault is not corrected at once (Principles I and VII): if the disk fails during a run, some systems do not tell the tool, and there is no warning (R17) | Decided by the requester on 29 December 2026 (FR-018). It is a documented known limit until spec 005 is implemented. C03 checks the warning for runs with a long pause | A sync at the end of each run would report the failure, but on a slow disk it would hold the tool up without a limit, which is the first fault above |

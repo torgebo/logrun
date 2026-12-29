@@ -56,6 +56,7 @@ A file that contains the text `LOGRUN_FAULT` was built with `fault_injection` an
 | Systems | All, or a named reason why not |
 | Needs | Store disk, packages, a second system, or nothing |
 | Depends on time | If yes, its time limits are not judged in emulation (FR-013) |
+| Needs quiet | If yes, it runs after all others, with processors that no other machine uses. Only C31 |
 | Parts | Each with its own preparation, evidence and expectation |
 
 Each part has to show **evidence** that its condition occurred, for example that the kernel reports a
@@ -111,7 +112,7 @@ All are constants in `tests/system/runner/limits.py`.
 | One scenario | 180 seconds, emulated 1,800 | `failed`, and the machine is ended |
 | One command in a test system | 60 seconds, emulated 300, unless the scenario says otherwise | `failed` |
 | Text that a program has to show | 20 seconds, emulated 180 | `failed` |
-| Machines at once | One per processor core and 1.75 GB of free memory, at most 16. Emulated: one per two cores | The others wait |
+| Machines at once | One per processor core and 1.75 GB of free memory, at most 16. Emulated, and for a scenario that needs quiet: one per two cores | The others wait |
 | Memory of a machine | 1,536 MiB | The system in it runs out of memory |
 | Store disk | 1 GiB | It is full |
 | Recorded messages and output | 16 MiB for each scenario | The middle is left out and marked |

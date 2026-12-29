@@ -334,8 +334,12 @@ class Session:
             folder = self.running / f"{entry.identifier}-{system.full_name}"
             limit_s = self.limit("SCENARIO")
             tasks.append(pool.Task(self._run_job, job, folder, limit_s, entry.machines))
+        quiet = [task for task in tasks if task.argument.scenario.needs_quiet]
         try:
-            pool.run(tasks, self.slots, self._finish_scenario)
+            pool.run([task for task in tasks if task not in quiet], self.slots,
+                     self._finish_scenario)
+            pool.run(quiet, pool.quiet_machines(self.slots, pool.processors()),
+                     self._finish_scenario)
         except KeyboardInterrupt:
             self._add_not_run([task.argument for task in tasks])
             self._finish()

@@ -1,4 +1,5 @@
 import subprocess
+import time
 
 from runner import disk, places
 from self_tests import RunnerTest
@@ -75,6 +76,17 @@ class DiskTest(RunnerTest):
         self.assertTrue(self.has_pattern(1, "0"), "the flushed block is lost")
         self.assertTrue(self.has_pattern(0, "4k"), "the other block is still there")
 
+    def test_the_time_for_saving_is_known(self):
+        """Goal: C04 leaves out the time that this computer needs for the file, and nothing else.
+        Method: write and flush, then look at the time around it and at a time without requests."""
+        begin_s = time.time()
+        self.assertIn("wrote 1048576/1048576", self.ask("write 0 1M", "flush"))
+        end_s = time.time()
+        saving_s = self.disk.saving_s(begin_s, end_s)
+        self.assertGreater(saving_s, 0)
+        self.assertLess(saving_s, end_s - begin_s)
+        self.assertEqual(self.disk.saving_s(end_s, end_s + 1), 0)
+
     def has_pattern(self, value, offset):
         """Reads without the right to write, because closing would otherwise flush."""
         command = f"open -r -o driver=raw nbd+unix:///?socket={disk.StoreDisk.SOCKET}"
@@ -88,3 +100,32 @@ class DiskTest(RunnerTest):
         )
         self.assertIn("read 4096/4096", output.stdout, output.stderr)
         return "Pattern verification failed" not in output.stdout
+
+
+class BusyTimeTest(RunnerTest):
+    LINES = (
+        "2026-12-29 12:00:01.000000 connection=1 Connect export='' tls=0 size=0x40000000",
+        "2026-12-29 12:00:02.000000 connection=1 Write id=1 offset=0x0 count=0x10000 fua=0 ...",
+        "2026-12-29 12:00:03.000000 connection=1 Flush id=2 ...",
+        "2026-12-29 12:00:04.000000 connection=1 ...Write id=1 return=0",
+        "2026-12-29 12:00:06.000000 connection=1 ...Flush id=2 return=0",
+        "2026-12-29 12:00:08.000000 connection=1 Flush id=3 ...",
+    )
+    NOON_S = 1_798_545_600
+
+    def busy_s(self, begin_s, end_s):
+        return disk.busy_s(self.LINES, self.NOON_S + begin_s, self.NOON_S + end_s)
+
+    def test_requests_at_the_same_time_count_once(self):
+        """Goal: the time for saving is never longer than the time that has passed. Method: two
+        requests from second 2 to 4 and 3 to 6, and one that is still open."""
+        self.assertAlmostEqual(self.busy_s(0, 7), 4)
+        self.assertAlmostEqual(self.busy_s(0, 10), 6)
+
+    def test_only_the_asked_time_counts(self):
+        """Goal: requests before the disk was back are left out. Method: begin and end within
+        requests, between them, and before all of them."""
+        self.assertAlmostEqual(self.busy_s(5, 7), 1)
+        self.assertAlmostEqual(self.busy_s(2.5, 3.5), 1)
+        self.assertAlmostEqual(self.busy_s(6.5, 7.5), 0)
+        self.assertAlmostEqual(self.busy_s(0, 1), 0)
