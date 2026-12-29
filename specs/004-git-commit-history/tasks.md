@@ -186,8 +186,8 @@ previous version from T001 can record into the same store.
 - [X] T046 Run all tests of `README.md`, "Develop", on the developer's computer and in the Alpine container, including `portability` (one file without libraries, at most 4 MB) and `performance`. Extend `tests/alpine/check_aarch64.sh` with a run in a repository: Git information, or `the system does not allow it` if the emulator does not know the rule, but no other result
 - [X] T047 Run the complete system tests once on x86_64, and C25 and C29 to C31 on the two emulated aarch64 systems. No scenario takes more than 3 minutes on one system. Explain and correct every failure before T049
 - [X] T048 Compare `README.md`, `cli.md`, `store.sql` and both contracts of this feature with the finished program. Enter measured times, memory and size into `plan.md` and `research.md`. Go through all requirements and success criteria of `spec.md` once more
-- [ ] T049 Ten complete runs of `tests/system/run` in a row on x86_64 (SC-008, 002/SC-002). **Agree on the time with the requester first**: they need the whole computer for about 4.5 hours (26 minutes each, measured once). Compare the ten `results.json`. A result that differs even once is a fault to be explained, not a reason to repeat. If `src/` or a scenario has to be corrected, all ten start again
-- [ ] T050 Enter the result into `research.md` here and in `specs/002-linux-system-tests/`, mark T063 in `specs/002-linux-system-tests/tasks.md` as done, and report to the requester
+- [X] T049 Ten complete runs of `tests/system/run` in a row on x86_64 (SC-008, 002/SC-002). **Agree on the time with the requester first**: they need the whole computer for about 4.5 hours (26 minutes each, measured once). Compare the ten `results.json`. A result that differs even once is a fault to be explained, not a reason to repeat. If `src/` or a scenario has to be corrected, all ten start again
+- [X] T050 Enter the result into `research.md` here and in `specs/002-linux-system-tests/`, mark T063 in `specs/002-linux-system-tests/tasks.md` as done, and report to the requester
 
 ---
 

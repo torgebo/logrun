@@ -282,7 +282,7 @@ test system → pause → error → cache → log → file
 | Disk space, aarch64 in addition | About 5 GB | Images 0.7, emulator 2.2, compiler 1.7 GB (measured) |
 | Memory | 12 GB | 8 machines with 1.5 GB each (tried) |
 | First preparation | 3.5 minutes | 21 images, without the downloads (measured) |
-| Complete x86_64 run | 21 to 23 minutes, with C29 to C31 26 minutes | 297 tests, 8 at a time (measured 13 times). No scenario takes longer than 86 seconds. With C29 to C31, 330 tests (measured once, while other programs also used the computer), and the longest is C29 with 104 seconds |
+| Complete x86_64 run | 23 to 27 minutes | 330 tests, 8 at a time, C31 only 4 at a time (measured 10 times). No scenario takes longer than 112 seconds (C28 on Ubuntu 26.04). Without C29 to C31, there were 297 tests in 21 to 23 minutes |
 | Complete aarch64 run, emulated | 61 minutes | 55 tests, 4 at a time (measured). The longest scenario takes 12 minutes (C09 on AlmaLinux 10) |
 
 - All of this is within the limits of the specification: 30 GB of disk space, 16 GB of memory, 60
@@ -489,6 +489,23 @@ The same setup description and the same scenarios worked without changes.
   - **Correction**: C04 leaves out the time in which the computer was saving data of the test disk, and
     notes it. The limit of 2 seconds for the tool is unchanged. A faulty version that ends 3 seconds late
     is noticed.
+- **Ten complete runs gave the same results** (SC-002), on 29 and 30 December 2026: 330 results in each run,
+  329 passed and one excluded (C22 on AlmaLinux 8, whose `sqlite3` is too old). No result differed, no
+  process was left, and all runs tested the same program file.
+  - After the third run, the requester shut down the computer, which cut off the fourth after 7 minutes. It
+    does not count. The remaining seven followed after the restart, as the requester decided. A checksum
+    showed that the commit, the changes and the program file were the same as before.
+  - Five earlier series had stopped after 1 to 8 runs. Twice, other programs had used most of the computer.
+    The other failures are those of C31, C28, C03 and C04 above. After each correction, all ten started
+    again.
+  - In C04, the end came at most 1.3 seconds after the disk was back. The tool itself needed at most 0.05
+    seconds of that, and the computer was saving in the rest.
+- **The prepared images do not survive a new name of the project folder.** The requester renamed it between
+  the third and the fourth run. In a trial before the fourth, C01 failed on Ubuntu 22.04 before its machine
+  started: 25 images with additional programs contain the full path of the image they are based on.
+  - The path in these images was corrected by hand. Checksums showed that nothing after their header changed.
+  - **Not corrected yet**: the runner does not notice such images. If the folder gets a new name again,
+    deleting `target/system-tests/prepared` makes the runner prepare all images again.
 - **100 runs at once are too slow in emulation for the time limits of the tool**, so C07 and C30 do not
   judge these limits there (FR-013). They still check that each run is either complete or reported with one
   of the two time limits as the reason, and that no record is wrong. C30 lacked this rule and failed in its

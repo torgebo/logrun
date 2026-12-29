@@ -74,7 +74,7 @@ About 5,400 lines of Python and shell, 1,600 lines of self-tests and 170 lines o
 | Network | 7 GB once, 1.1 GB more for aarch64 | Mostly measured (R14) |
 | Disk | 15 GB, of which 3 GB only during a run. 5 GB more for aarch64 | Measured (R14) |
 | Memory | 12 GB with 8 machines | Chosen, and enough |
-| Processor | All cores, 21 to 23 minutes for a complete run. 61 minutes for aarch64 in emulation | Measured |
+| Processor | All cores, 23 to 27 minutes for a complete run. 61 minutes for aarch64 in emulation | Measured |
 
 ## Project Structure
 
@@ -220,7 +220,7 @@ the test system needs no database client, and the check does not depend on the t
 | Risk | Effect | Response |
 |------|--------|----------|
 | Nine systems had not been tried when this was planned, and NixOS has no ready image | Some may need their own setup | Did not happen: all 11 use the same setup, and Nix builds the image of NixOS |
-| A complete run takes longer than 60 minutes | SC-004 is missed | Did not happen: 21 to 23 minutes (R14). Saved states (R6) are not needed |
+| A complete run takes longer than 60 minutes | SC-004 is missed | Did not happen: 23 to 27 minutes (R14). Saved states (R6) are not needed |
 | Real disks and old systems show more faults in the tool | More work than planned | FR-018. Each one is reported with a proposal and not hidden by a weaker scenario |
 | Suppliers delete old images or packages | A fresh computer cannot download them | The message names the image. Updating is one entry with a new checksum |
 | Packages cannot be listed with fixed versions on some system | C11, C12, C18 or C22 cannot run there | Listed exclusion that the requester approves |

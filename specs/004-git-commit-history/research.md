@@ -232,6 +232,12 @@ those that a system needs in addition.
 | Alpine 3.25 | 2.56.1 | 10 with 5.9 MB (aarch64: 6.0 MB) |
 | NixOS 26.11 | 2.56.1 | from Nix, like its other programs |
 
+**Ten complete runs** (29 and 30 December 2026, SC-008): all 330 results were the same in each run. 329
+passed, and one is the approved exclusion of C22 on AlmaLinux 8. In C31, the lookup delayed the start by
+99.5 to 105.3 ms (110 values, at most 110 ms allowed). The
+[research of spec 002](../002-linux-system-tests/research.md#what-the-finished-scenarios-have-shown) says
+what the earlier series have shown and how the runs were interrupted.
+
 ## R9: A flag for a single run
 
 **Decision**: `--no-git`, only before the command name. With it, the tool treats the time limit for the
