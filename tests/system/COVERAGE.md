@@ -62,6 +62,27 @@ Created by `tests/system/run --coverage`. Do not edit.
 | 004/FR-019 | The same. `src/invocation.rs` and `tests/forwarding.rs`. |
 | 004/FR-020 | The same. `src/invocation.rs` compares all short command lines. |
 | 004/FR-021 | The documentation is the same for all systems. `tests/limits.rs` compares it with the program. |
+| 006/FR-001 | C32 |
+| 006/FR-002 | C32 |
+| 006/FR-003 | The layout is the same on all systems. `tests/store_contract.rs`. |
+| 006/FR-004 | Limits of the program itself. `tests/environment.rs` stores the largest environments, and `tests/storage_faults.rs` lets each step fail. |
+| 006/FR-005 | C32 |
+| 006/FR-006 | The order of the steps does not depend on the system. `tests/environment.rs`. |
+| 006/FR-007 | C32 |
+| 006/FR-008 | C32 |
+| 006/FR-009 | Messages are the same on all systems. `tests/environment.rs` searches them. |
+| 006/FR-010 | The documentation is the same for all systems. `src/invocation.rs` compares the help text with the contract. |
+| 006/FR-011 | C22 |
+| 006/FR-012 | C32 |
+| 006/FR-013 | C32 |
+| 006/FR-014 | Reading the arguments does not depend on the system. `src/invocation.rs` and `tests/forwarding.rs`. |
+| 006/FR-015 | The same. `src/invocation.rs` compares all short command lines. |
+| 006/FR-016 | The store is the same file on all systems. `tests/environment.rs` and `tests/shared_store.rs`. |
+| 006/FR-017 | C30 |
+| 006/FR-018 | The same. `tests/shared_store.rs`. |
+| 006/FR-019 | C22 |
+| 006/FR-020 | Limits of the program itself. `tests/limits.rs`. |
+| 006/FR-021 | C32 |
 
 Every scenario that compares a command with a direct run also checks 001/FR-003, 001/FR-004, 001/FR-010, 001/FR-012, 001/FR-013, 001/FR-014, 001/FR-017, 001/FR-021, 001/FR-023.
 
@@ -90,7 +111,7 @@ Every scenario that compares a command with a direct run also checks 001/FR-003,
 | C19 limits | few open files, no more processes, little memory |
 | C20 clock is changed | forward, back |
 | C21 bytes that are not text | three language settings |
-| C22 queries of the README | failed runs, output, arguments and deletion, runs of a commit |
+| C22 queries of the README | failed runs, output, arguments and deletion, runs of a commit, environments |
 | C23 store from another system | there and back |
 | C24 large pages | pages of 64 KiB |
 | C25 basic scenario | standard installation, nothing but the tool |
@@ -98,8 +119,9 @@ Every scenario that compares a command with a direct run also checks 001/FR-003,
 | C27 preloaded library | library of the system |
 | C28 very slow disk | store at its limit |
 | C29 Git repositories | states, no repository, no Git, submodule, repository of another user, named programs, restricted service, flag --no-git |
-| C30 store of the version before | 100 runs, one is killed |
+| C30 store of an earlier version | 100 runs, one is killed |
 | C31 repository on a stopped disk | disk stops before the run |
+| C32 environment variables | as usual, unusual entries, bytes that are not text, without the flag, both flags |
 
 ## Exclusions
 
@@ -108,3 +130,4 @@ Every scenario that compares a command with a direct run also checks 001/FR-003,
 | C22 | failed runs | almalinux-8 | the supplier's sqlite3 3.26 cannot open the store. The README asks for 3.37 | 2026-12-28 |
 | C22 | output, arguments and deletion | almalinux-8 | the supplier's sqlite3 3.26 cannot open the store. The README asks for 3.37 | 2026-12-28 |
 | C22 | runs of a commit | almalinux-8 | the supplier's sqlite3 3.26 cannot open the store. The README asks for 3.37 | 2026-12-28 |
+| C22 | environments | almalinux-8 | the supplier's sqlite3 3.26 cannot open the store. The README asks for 3.37 | 2026-12-30 |

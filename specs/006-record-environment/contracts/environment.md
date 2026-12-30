@@ -101,7 +101,8 @@ What they do not cover:
 - "malformed JSON" in the first two means that the environment contains bytes that are not text, or is
   unusually large. To see it, save it to a file and replace the zero bytes:
   `SELECT writefile('environment', variables) FROM run_environment WHERE run_id = 42;`, then
-  `tr '\0' '\n' <environment`. The third query skips such runs.
+  `tr '\0' '\n' <environment`. This file can contain secrets too, so it has to be deleted afterwards. The
+  third query skips such runs.
 - If a name occurs twice in an environment, the first query shows both, the second compares only the larger
   value, and the third uses the first.
 - An entry without `=` looks like a variable that was not set in the second and third query.

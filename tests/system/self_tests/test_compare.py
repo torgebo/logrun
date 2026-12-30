@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import pathlib
 import sqlite3
 
@@ -139,6 +140,36 @@ class RecordsTest(RunnerTest):
         [run] = records.read(path).runs
         self.assertIsNone(run.git)
         database.close()
+
+    def test_environments_are_read(self):
+        """Goal: entries are restored exactly, and "not recorded" is not taken for "empty". Method:
+        both forms with unusual entries, an empty one, and a store without the table."""
+        path, database = self.make_store()
+        self.assertIsNone(records.read(path).runs[0].environment)
+        pairs = [("A", "1"), ("A", "a=b\n\x01"), ("word", None), ("", "x"), ("", None)]
+        members = [f"{json.dumps(name)}:{json.dumps(value)}" for name, value in pairs]
+        text = "{" + ",".join(members) + "}"
+        for stored, expected in (
+                (text, (b"A=1\0A=a=b\n\x01\0word\0=x\0\0", True)), ("{}", (b"", True)),
+                (b"A=\xff\0word\0", (b"A=\xff\0word\0", False))):
+            database.execute("REPLACE INTO run_environment VALUES (1, ?)", (stored,))
+            database.commit()
+            self.assertEqual(records.read(path).runs[0].environment, expected)
+        database.execute("DROP TABLE run_environment")
+        database.commit()
+        self.assertIsNone(records.read(path).runs[0].environment)
+        database.close()
+
+    def test_data_is_found_in_every_file(self):
+        """Goal: a search does not overlook what is not part of the database (any more). Method:
+        data that is only in the write-ahead log, data that is nowhere, and no store."""
+        source, database = self.make_store()
+        find = [self.local(), str(source), self.folder / "searched"]
+        self.assertEqual(records.files_with(*find, b"later"), ["logrun.db-wal"])
+        self.assertEqual(records.files_with(*find, b"marker-that-is-nowhere"), [])
+        database.close()
+        with self.assertRaises(RuntimeError):
+            records.files_with(self.local(), "/none/logrun.db", self.folder / "none", b"x")
 
     def test_a_missing_store_is_not_an_error(self):
         """Goal: scenarios can expect that there is no store. Method: a folder without one."""

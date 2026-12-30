@@ -5,18 +5,21 @@ The name `logrun` and the `LOGRUN_` prefix are defined in one place in the code.
 ## Usage
 
 ```text
-logrun [--no-git] [--] <command> [argument...]
+logrun [--no-git] [--record-env] [--] <command> [argument...]
 logrun --help
 logrun --version
 ```
 
-- Options of the tool come before the command name. Any other argument there that starts with `-` is
-  an error; use `--` to run a command whose name starts with `-`.
+- Options of the tool come before the command name, in any order. Any other argument there that starts
+  with `-` is an error; use `--` to run a command whose name starts with `-`.
 - Everything from the command name onward goes to the command unchanged.
 - `--no-git` leaves out the Git information for this run only. The record says `off`. For a whole
   session, and for commands that use `logrun` themselves, there is `LOGRUN_GIT_WAIT_MS_MAX=0`.
-  `--help` and `--version` also work after it, and giving it several times has the same effect as
-  once.
+- `--record-env` stores all environment variables that the command receives, as they are, including
+  passwords and tokens. It is for this run only, and there is no setting for it. The form is
+  described in [spec 006](../../006-record-environment/contracts/environment.md).
+- `--help` and `--version` also work after these two flags. Giving a flag several times has the same
+  effect as giving it once.
 - The command must be a program. Shell built-ins, functions and aliases need a shell, for example
   `logrun sh -c 'ulimit -n'`.
 
@@ -82,7 +85,8 @@ that wait. The exit status stays that of the command.
 | Segments with exact timing | 8,192 per run | Later output is collected into 64 KiB segments, so times are coarser. It is saved just as often. |
 | Unsaved output | 1 MiB, 2,048 pieces or 250 ms | It is committed. |
 | Unsaved last part | 500 ms | Its changed blocks are saved. |
-| Database memory | 8 MiB, of which 2 MiB cache | Treated as a storage failure. |
+| Database memory | 8 MiB, of which 2 MiB cache. While environment variables are stored, their size in addition | Treated as a storage failure. |
+| Environment variables of a run | 8 MiB, or 1,000,000 variables | JSON that is longer is replaced by the plain bytes. If those are longer too, the run is not recorded, with a warning. Linux accepts at most 6 MiB. |
 | Waiting for another program's lock | 60 seconds | Treated as a storage failure. If the command has to wait too, `LOGRUN_STORAGE_WAIT_MS_MAX` ends it earlier. |
 | Attempts to mark a run incomplete | 10, with pauses doubling from 1 second (8.5 minutes in total) | The record stays `unfinished`. |
 | Write-ahead log | 4 MiB | It is merged into the database file: during a pause, once the run has lasted 10 ms per MiB of the log, or at the end of a run if the log is up to 8 MiB. |

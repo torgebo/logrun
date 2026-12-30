@@ -1,23 +1,47 @@
 """C22 to C24: stores are read with the supplier's database client, move between systems, and are
 used on a kernel with large pages."""
 
+import dataclasses
 import re
 import shlex
 
 from runner import places, records, scenarios
-from runner.scenarios import basic, repositories, storage
+from runner.machine import TOOL
+from runner.scenarios import basic, repositories, restricted, storage
 
 STORE = records.default_store()
 CLIENT_MIN = (3, 37)  # Older versions cannot open the store, because its tables are strict.
 
 
+# For each statement of the README, a part that is in no other one.
+STATEMENTS = {
+    "failed runs": "(outcome <> 'exited' OR exit_code <> 0)",
+    "stdout": "group_concat",
+    "arguments": "SELECT position, value",
+    "runs of a commit": "4a4afad",
+    "unchanged code": "modified = 0",
+    "variable": "key = 'CC'",
+    "differences": "run_id IN (41, 42)",
+    "runs with a value": "json_extract",
+    "deletion": "DELETE FROM runs ",
+    "removal": "DELETE FROM run_environment",
+    "nothing is left": "VACUUM",
+}
+
+
 def queries(text):
-    """The queries of the README, in the order: failed runs, stdout, arguments, runs of a commit,
-    runs on unchanged code, deletion."""
+    """The statements of the README by their names in `STATEMENTS`."""
     section = text.partition("\n## Look up runs\n")[2].partition("\n## ")[0]
-    found = re.findall(r"```sql\n(.*?)```", section, re.DOTALL)
-    if len(found) != 6:
-        raise ValueError(f"6 queries expected in the README, but it has {len(found)}")
+    listed = re.findall(r"```sql\n(.*?)```", section, re.DOTALL)
+    found = {}
+    for name, part in STATEMENTS.items():
+        # The deletion of a run also deletes its environment, but it is found first.
+        fitting = [sql for sql in listed if part in sql and sql not in found.values()]
+        if len(fitting) != 1:
+            raise ValueError(f"{len(fitting)} statements in the README contain '{part}'")
+        found[name] = fitting[0]
+    if len(listed) != len(found):
+        raise ValueError(f"the README has {len(listed)} statements, and {len(found)} are known")
     return found
 
 
@@ -45,7 +69,7 @@ def _path_with_make(context):
 def failed_runs(context):
     """Goal: the README's query for failed runs works with the supplier's client (001/FR-023).
     Method: three runs, of which one is a failed `make`."""
-    query = _read_readme(context)[0]
+    query = _read_readme(context)["failed runs"]
     path = _path_with_make(context)
     for words in (("make", "0"), ("make", "2"), ("sh", "-c", "exit 2")):
         context.run(words, tool=True, env={"PATH": path})
@@ -58,15 +82,16 @@ def failed_runs(context):
 def output_and_arguments(context):
     """Goal and method: the same for output, arguments and deletion, with a run in between that
     must stay."""
-    _, output, arguments, _, _, deletion = _read_readme(context)
+    documented = _read_readme(context)
     older = context.records().runs
     context.forget_runs(len(older))
     script = "printf 'first\\nsecond: gr\\303\\274n\\n'; sleep 0.1; printf '\\377\\000\\n'"
     context.compare(("sh", "-c", "echo stays"))
     _, tool, run = context.compare(("sh", "-c", script, "a name", ""))
     number = str(run.run_id)
-    output, arguments, deletion = [query.replace("run_id = 42", f"run_id = {number}")
-                                   for query in (output, arguments, deletion)]
+    output, arguments, deletion = [
+        documented[name].replace("run_id = 42", f"run_id = {number}")
+        for name in ("stdout", "arguments", "deletion")]
     context.require("001/FR-023", "the output is shown",
                     _query(context, output).startswith("first\nsecond: grün\n".encode()), "other")
     changed = re.sub(r"CAST\(group_concat.* AS BLOB\)", r"writefile('/tmp/stdout.bin', \g<0>)",
@@ -85,7 +110,8 @@ def output_and_arguments(context):
 def runs_of_a_commit(context):
     """Goal: the README's queries for runs of a commit and on unchanged code work with the
     supplier's client (004/FR-012). Method: `make` on two commits, once with a changed file."""
-    of_commit, unchanged = _read_readme(context)[3:5]
+    documented = _read_readme(context)
+    of_commit, unchanged = documented["runs of a commit"], documented["unchanged code"]
     env = {**repositories.ENV, "PATH": _path_with_make(context)}
     folder = repositories.make_repository(context, "for-queries")
     commits = []
@@ -107,6 +133,117 @@ def runs_of_a_commit(context):
     expected = f"{first}|{commits[0]}|exited|0\n{third}|{commits[2]}|exited|2\n"
     context.expect("004/FR-012", "runs on unchanged code", expected.encode(),
                    _query(context, unchanged))
+
+
+def _runs_with_environments(context):
+    """Runs that differ in every way: two logins with the flag, one without it, one with unusual
+    entries, and one with bytes that are not text. Returns the numbers of the runs."""
+    older = len(context.records().runs)
+    env = {"CC": "gcc", "OLD": "1", "SAME": "x", "EMPTIED": "full", "LINES": "a\nb"}
+    later = {"CC": "clang", "NEW": "1", "SAME": "x", "EMPTIED": "", "LINES": "a\nb"}
+    record = restricted.RECORD
+    context.run((record, "true"), tool=True, env=env)
+    context.run((record, "true"), tool=True, env=later)
+    context.run(("true",), tool=True, env=later)
+    data = []
+    for entries in (restricted.UNUSUAL, (*restricted.UNUSUAL, b"BYTES=\xff")):
+        words = (TOOL, record, "/bin/sh", "-c", "exit 0")
+        sent, tool = restricted.unusual_environment(context, entries, words)
+        context.expect("001/FR-010", "messages of the tool", (), tool.messages)
+        data.append(sent)
+    runs = context.records().runs[older:]
+    recorded = [run.environment for run in runs[-2:]]
+    is_right = recorded == [(data[0], True), (data[1], False)]
+    context.evidence("unusual entries are recorded", is_right,
+                     f"{len(restricted.UNUSUAL)} entries")
+    context.expect("001/FR-012", "new records", 5, len(runs))
+    return [run.run_id for run in runs], data[1]
+
+
+def _without_login(text):
+    """Two logins differ in the variables that describe them."""
+    return [line for line in text.splitlines() if not line.startswith(("SSH_", "XDG_"))]
+
+
+def environments(context):
+    """Goal: the README's statements about environments work with the supplier's client and give the
+    right answers, also for unusual entries (006/FR-011, FR-019). Method: five different runs."""
+    documented = _read_readme(context)
+    (first, second, without, unusual, not_text), data = _runs_with_environments(context)
+
+    def ask(name, *changes):
+        sql = documented[name]
+        for old, new in changes:
+            assert old in sql, f"'{old}' is not in the statement"
+            sql = sql.replace(old, str(new))
+        return _query(context, f".nullvalue NULL\n{sql}").decode()
+
+    def variable(run_id, name):
+        return ask("variable", ("42", run_id), ("'CC'", f"'{name}'"))
+
+    def with_value(name, value):
+        return ask("runs with a value", ('"CC"', f'"{name}"'), ("'clang'", value))
+
+    cases = (
+        ("a variable", "CC|clang\n", variable(second, "CC")),
+        ("a variable that is not set", "", variable(second, "OLD")),
+        ("a run without the flag", "", variable(without, "CC")),
+        ("an empty value", "EMPTIED|\n", variable(second, "EMPTIED")),
+        ("a value of several lines", "LINES|a\nb\n", variable(first, "LINES")),
+        ("a repeated name", "TWICE|1\nTWICE|2\n", variable(unusual, "TWICE")),
+        ("an entry without an equals sign", "no-equals-sign|NULL\n",
+         variable(unusual, "no-equals-sign")),
+        ("a shell function", "BASH_FUNC_f%%|() {  echo\n}\n", variable(unusual, "BASH_FUNC_f%%")),
+        ("differences", ["CC|gcc|clang", "EMPTIED|full|", "NEW|NULL|1", "OLD|1|NULL"],
+         _without_login(ask("differences", ("41", first), ("42", second)))),
+        ("no differences", [], _without_login(ask("differences", ("41", first), ("42", first)))),
+        ("runs with a value", f"{second}|true|exited|0\n", with_value("CC", "'clang'")),
+        ("runs with an empty value", f"{unusual}|/bin/sh|exited|0\n", with_value("EMPTY", "''")),
+        ("runs with a special name", f"{unusual}|/bin/sh|exited|0\n",
+         with_value("BASH_FUNC_f%%", "'() {  echo' || char(10) || '}'")),
+        ("runs with a value that none has", "", with_value("CC", "'icc'")),
+    )
+    for name, expected, actual in cases:
+        context.expect("006/FR-019", name, expected, actual)
+    _read_bytes(context, documented["variable"], not_text, data)
+    _remove(context, ask, (first, second, unusual, not_text))
+
+
+def _read_bytes(context, query, number, data):
+    """What the README says about an environment that is not stored as text."""
+    sql = query.replace("42", str(number)).encode()
+    answer = context.remote.run(f"sqlite3 {STORE}", "tester", sql)
+    context.require("006/FR-019", "the documented error for bytes that are not text",
+                    b"malformed JSON" in answer.stderr, answer.text)
+    text = (places.PROJECT / "README.md").read_text()
+    [write] = re.findall(r"`(SELECT writefile\([^`]*;)`", text)
+    [show] = re.findall(r"`(tr [^`]*)`", text)
+    size = _query(context, write.replace("42", str(number))
+                  .replace("'environment'", "'/tmp/environment'"))
+    context.expect("006/FR-019", "size of the written file", f"{len(data)}\n".encode(), size)
+    shown = context.remote.run(f"cd /tmp && {show}", "tester").stdout
+    context.expect("006/FR-019", "the written file", data.replace(b"\0", b"\n"), shown)
+
+
+def _files_with(context, data):
+    return records.files_with(context.remote, STORE, context.folder / "searched", data)
+
+
+def _remove(context, ask, numbers):
+    """Removes the environment of one run and then all, and searches the files."""
+    first, *others = numbers
+    name = b"BASH_FUNC_f"
+    context.evidence("the search finds a variable before", _files_with(context, name) != [])
+    before = [dataclasses.replace(run, environment=None) for run in context.records().runs]
+    context.expect("006/FR-011", "answer to the removal", "", ask("removal", ("42", first)))
+    left = [run.run_id for run in context.records().runs if run.environment is not None]
+    context.expect("006/FR-011", "runs with an environment", others, left)
+    context.expect("006/FR-011", "answer to the removal of all", "",
+                   ask("removal", (" WHERE run_id = 42", "")))
+    context.expect("006/FR-011", "answer that nothing is left", "0|0|0\n", ask("nothing is left"))
+    context.expect("006/FR-011", "files that still contain a variable", [],
+                   _files_with(context, name))
+    context.expect("006/FR-011", "the rest of the records", before, list(context.records().runs))
 
 
 def _origin(system):
@@ -190,10 +327,12 @@ def large_pages(context):
 
 
 SCENARIOS = (
-    scenarios.Scenario("C22", "queries of the README", ("001/FR-023", "004/FR-012"), (
+    scenarios.Scenario("C22", "queries of the README", (
+        "001/FR-023", "004/FR-012", "006/FR-011", "006/FR-019"), (
         scenarios.Part("failed runs", failed_runs),
         scenarios.Part("output, arguments and deletion", output_and_arguments),
-        scenarios.Part("runs of a commit", runs_of_a_commit)),
+        scenarios.Part("runs of a commit", runs_of_a_commit),
+        scenarios.Part("environments", environments)),
         packages=("sqlite3", "git")),
     scenarios.Scenario("C23", "store from another system", ("001/FR-023", "003/FR-004"), (
         scenarios.Part("there and back", moved_store),), machines=2, origin=_origin),

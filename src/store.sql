@@ -43,14 +43,23 @@ CREATE TABLE run_output (
     UNIQUE (run_id, stream, offset_bytes)
 ) STRICT;
 
+-- The tables from here on are not in the stores of earlier versions. The tool adds them by running
+-- the rest of this file, so nothing else may follow, and each one says IF NOT EXISTS.
+
 -- State of the Git repository in which a command was started. Runs that an earlier version of the
--- tool has recorded have no row here. This table has to stay the last one: the tool adds it to a
--- store of an earlier version by running the end of this file.
-CREATE TABLE run_git (
+-- tool has recorded have no row here.
+CREATE TABLE IF NOT EXISTS run_git (
     run_id    INTEGER PRIMARY KEY REFERENCES runs (run_id) ON DELETE CASCADE,
     lookup    TEXT NOT NULL CHECK (lookup IN ('complete', 'incomplete', 'no_repository', 'off')),
     problem   TEXT,    -- For 'incomplete': the reason.
     commit_id TEXT,    -- Checked out when the command started. NULL if unknown or none yet.
     modified  INTEGER CHECK (modified IN (0, 1)), -- Tracked files differ from it. NULL if unknown.
     untracked INTEGER CHECK (untracked IN (0, 1)) -- There are new files. NULL if unknown.
+) STRICT;
+
+-- Environment variables with which a command was started. Only runs with the flag --record-env have
+-- a row here.
+CREATE TABLE IF NOT EXISTS run_environment (
+    run_id    INTEGER PRIMARY KEY REFERENCES runs (run_id) ON DELETE CASCADE,
+    variables ANY NOT NULL -- All of them, as a JSON object, or as a BLOB if they are not text.
 ) STRICT;

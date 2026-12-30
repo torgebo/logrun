@@ -188,7 +188,7 @@ A developer wants to know why something failed yesterday. They open the store wi
 
 - The users are developers and operators who are comfortable with a command line and a database client.
 - The feature covers capturing and storing. These are out of scope: commands for browsing or searching records, forwarding summaries to the system log, remote or shared storage, and Windows support. macOS support is out of scope for the first release only.
-- Standard input and environment variables are not recorded, because they often contain secrets. Arguments and output can contain secrets too and are stored as they are, which is why the store is private to its owner.
+- Standard input is not recorded, and environment variables are recorded only on request ([spec 006](../006-record-environment/spec.md)), because they often contain secrets. Arguments and output can contain secrets too and are stored as they are, which is why the store is private to its owner.
 - Settings are given through environment variables, as the earlier analysis in `research/logrun.md` proposes.
 - The store is on a local disk. Network file systems are not supported.
 - Records survive a crash of the tool. A power failure may lose the most recent runs but must not damage older ones.

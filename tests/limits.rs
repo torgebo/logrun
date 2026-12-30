@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{Field, GitRecord, Place, Repository};
+use common::{Field, GitRecord, LOGRUN, Place, Repository};
 use common::{exists, require, run, run_with_input, text, wait, wait_until};
 use logrun::git::GitInformation;
 use logrun::limits;
@@ -191,6 +191,7 @@ impl Storage {
                 working_directory: None,
                 started_at_us: 1,
                 git: GitInformation::OFF,
+                environment: None,
             },
             head_size_bytes_max: head_size,
             tail_size_bytes_max: 0,
@@ -512,6 +513,48 @@ fn endless_background_output_is_cut_off() {
     assert_eq!(recorded, i64::try_from(output.stdout.len()).unwrap());
 }
 
+/// Goal: 006/FR-020, SC-005: the tool needs less than 64 MiB with the largest environments as well,
+/// also if there is a lot of output afterwards. Method: the command reads the largest memory use of
+/// its parent, first at once, and once after 40 MiB on each stream with the largest last parts.
+#[test]
+fn memory_stays_below_64_mib_with_large_environments() {
+    let place = Place::in_memory("environment-memory");
+    let many = |count: u32, value: &str| -> Vec<Vec<u8>> {
+        (0..count).map(|number| format!("V{number:05}={value}").into_bytes()).collect()
+    };
+    let small = (0..390_000).map(|number| format!("{number:x}=").into_bytes()).collect();
+    let cases = [
+        many(5_900, &"x".repeat(992)),
+        small,
+        many(3_900, &"\"".repeat(1_060)),
+        many(5_300, &"\"".repeat(1_060)),
+    ];
+    let script = "case $1 in 2) head -c 40M /dev/zero; head -c 40M /dev/zero >&2; sleep 1;; esac
+        echo; grep VmHWM: /proc/$PPID/status";
+    for entries in cases {
+        let mut entries: Vec<&[u8]> = entries.iter().map(Vec::as_slice).collect();
+        entries.push(b"LOGRUN_TAIL_SIZE_MIB_MAX=16");
+        // Other tests may keep the computer busy.
+        entries.push(b"LOGRUN_STORAGE_WAIT_MS_MAX=60000");
+        let entries = place.with_store(&entries);
+        for turn in ["1", "2"] {
+            // The shell of Alpine is very slow with so many variables, so it gets only one.
+            let command = ["/usr/bin/env", "-i", "PATH=/usr/bin:/bin", "/bin/sh", "-c", script];
+            let words = [&[LOGRUN, "--record-env"], &command[..], &["sh", turn]].concat();
+            let output = place.run_with_entries(&entries, &words);
+            let line = text(output.stdout.rsplit(|byte| *byte == b'\n').nth(1).unwrap());
+            let used_kib: u64 = line.split_whitespace().nth(1).unwrap().parse().unwrap();
+            println!("{} entries, turn {turn}: {used_kib} KiB", entries.len());
+            assert!(used_kib > 1024, "{line}");
+            assert!(used_kib < 64 * 1024, "{line}");
+            let output = output.stderr.strip_prefix(&vec![0; 40 << 20][..]);
+            assert!(turn == "1" || output == Some(b""), "messages of the tool");
+        }
+    }
+    let environments = place.number("SELECT count(*) FROM run_environment");
+    assert_eq!(environments, 8);
+}
+
 /// The part of a document from one heading to the next one of the same or a higher level.
 fn section<'a>(document: &'a str, heading: &str) -> &'a str {
     let start = document.find(&format!("\n{heading}\n")).unwrap() + heading.len() + 2;
@@ -539,6 +582,9 @@ fn limits_are_documented_as_they_are() {
     let kib = |bytes: u64| format!("{} KiB", bytes / limits::KIBIBYTE);
     let milliseconds = |duration: u64| format!("{duration} ms");
     let count = |number: u64| match number {
+        1_000_000.. => {
+            format!("{},{:03},{:03}", number / 1_000_000, number / 1000 % 1000, number % 1000)
+        }
         1000.. => format!("{},{:03}", number / 1000, number % 1000),
         _ => number.to_string(),
     };
@@ -555,6 +601,8 @@ fn limits_are_documented_as_they_are() {
         ("Unsaved last part", milliseconds(limits::LAST_PART_INTERVAL_MS_MAX)),
         ("Database memory", mib(limits::DATABASE_MEMORY_BYTES_MAX)),
         ("Database memory", mib(limits::DATABASE_CACHE_KIB * limits::KIBIBYTE)),
+        ("Environment variables", mib(limits::ENVIRONMENT_SIZE_BYTES_MAX)),
+        ("Environment variables", count(limits::ENVIRONMENT_ENTRIES_MAX)),
         ("Waiting for another", format!("{} seconds", limits::LOCK_WAIT_MS_MAX / 1000)),
         ("Attempts to mark", limits::MARK_ATTEMPTS_MAX.to_string()),
         ("Attempts to mark", format!("{} second", limits::MARK_PAUSE_MS_FIRST / 1000)),

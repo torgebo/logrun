@@ -140,6 +140,26 @@ fn a_full_disk_does_not_stop_the_command() {
     assert_eq!(place.query("PRAGMA integrity_check", &[])[0][0].text(), "ok");
 }
 
+/// Goal: 006/FR-004: if an environment cannot be stored, the run is not recorded at all, and the
+/// command is not affected. Method: the same limit with an environment of more than 5 MiB.
+#[test]
+fn a_full_disk_leaves_no_part_of_an_environment() {
+    let place = Place::new("file-size-environment");
+    let value = "x".repeat(1_010);
+    let large: Vec<Vec<u8>> =
+        (0..5_200).map(|number| format!("V{number:04}={value}").into_bytes()).collect();
+    let entries: Vec<&[u8]> = large.iter().map(Vec::as_slice).collect();
+    let entries = place.with_store(&entries);
+    let script = format!("ulimit -f 1024; exec {LOGRUN} --record-env /bin/sh -c '{}'", COMMAND[2]);
+    let output = place.run_with_entries(&entries, &["/bin/sh", "-c", &script]);
+    let warnings = warnings(&output);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].starts_with(NOT_RECORDED), "{warnings:?}");
+    assert_eq!(place.records().len(), 0);
+    assert_eq!(place.number("SELECT count(*) FROM run_environment"), 0);
+    assert_eq!(place.query("PRAGMA integrity_check", &[])[0][0].text(), "ok");
+}
+
 /// Goal: a low limit for open files never keeps the command from running. Either there is a
 /// complete record or exactly one warning. Method: all limits from 4, where the shell itself just
 /// works, to 24, where everything fits.
@@ -435,6 +455,7 @@ fn kill_after(command: &mut Command, duration: Duration, place: &Place) {
 /// Tests with injected faults: calls of the tool that fail at a chosen moment.
 #[cfg(feature = "fault_injection")]
 mod injected {
+    use super::common::Earlier;
     use super::*;
     use common::wait_until;
     use std::ffi::OsStr;
@@ -481,7 +502,12 @@ mod injected {
                     let folders = [folder_with_shell(&place, "a"), folder_with_shell(&place, "b")];
                     let folders = std::env::join_paths(folders).unwrap();
                     // Existing stores, new ones and those of earlier versions take different paths.
-                    for state in [StoreState::New, StoreState::Earlier, StoreState::Existing] {
+                    for state in [
+                        StoreState::New,
+                        StoreState::Earlier(Earlier::WithoutGit),
+                        StoreState::Earlier(Earlier::WithGit),
+                        StoreState::Existing,
+                    ] {
                         sweep(&place, &folders, kind, code, state);
                     }
                 });
@@ -501,8 +527,8 @@ mod injected {
     #[derive(Clone, Copy, Eq, PartialEq)]
     enum StoreState {
         New,
-        /// Without the table for Git information.
-        Earlier,
+        /// Without the tables that this version did not know.
+        Earlier(Earlier),
         Existing,
     }
 
@@ -518,20 +544,23 @@ mod injected {
                 true => place.number("SELECT count(*) FROM runs WHERE recording = 'complete'"),
                 false => 0,
             };
-            if state == StoreState::Earlier {
-                place.execute("DROP TABLE IF EXISTS run_git");
+            if let StoreState::Earlier(version) = state {
+                place.execute(version.undo());
             }
             let before = if is_new { 0 } else { count() };
-            let mut command = place.logrun(&COMMAND);
+            // The environment is one more value that has to be stored completely or not at all.
+            let words = [&["--record-env"], &COMMAND[..]].concat();
+            let mut command = place.logrun_in_small_environment(&words);
             command.env("PATH", folders).env(NO_GIT.0, NO_GIT.1);
             let output = run(command.env("LOGRUN_FAULT", &fault));
             let warnings = warnings(&output);
             assert!(warnings.len() <= 1, "{fault}: {warnings:?}");
             if warnings.is_empty() {
                 assert_eq!(count(), before + 1, "{fault}: no record and no warning");
-                let rows =
-                    "SELECT count(*) FROM run_git WHERE run_id = (SELECT max(run_id) FROM runs)";
-                assert_eq!(place.number(rows), 1, "{fault}: no Git information");
+                let rows = "SELECT count(*) FROM run_git JOIN run_environment USING (run_id)
+                    WHERE run_id = (SELECT max(run_id) FROM runs)
+                        AND json_extract(variables, '$.LOGRUN_FAULT') IS NOT NULL";
+                assert_eq!(place.number(rows), 1, "{fault}: no Git information or environment");
                 quiet += 1;
             }
             // After several runs without an effect, there are no more calls of this kind.

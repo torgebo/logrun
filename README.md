@@ -13,8 +13,9 @@ maintains it: with glibc, with musl such as Alpine, or without any C library. No
 installed. macOS is planned for a later release.
 
 > **Secrets:** Arguments and output are stored as they are, including passwords and tokens in
-> them. Only your user can read the store. Standard input and environment variables are not
-> recorded.
+> them. Environment variables are stored only if you ask for it with `--record-env`. Then all of
+> them are, and they often contain passwords and tokens too. Standard input is never recorded. Only
+> your user can read the store. You can [remove environments](#remove-environment-variables) again.
 
 ## Install
 
@@ -79,17 +80,21 @@ To look at records you need a SQLite client, for example `sqlite3` version 3.37 
 ## Use
 
 ```text
-logrun [--no-git] [--] <command> [argument...]
+logrun [--no-git] [--record-env] [--] <command> [argument...]
 logrun --help
 logrun --version
 ```
 
-Options of `logrun` come before the command. Everything from the command name onward goes to the
-command. Use `--` if its name starts with a dash.
+Options of `logrun` come before the command, in any order. Everything from the command name onward
+goes to the command. Use `--` if its name starts with a dash.
 
-With `--no-git`, `logrun` does not look at the Git repository, and the record says `off`. This is for
-one run only, and not for commands that use `logrun` themselves. For those, or for a whole session,
-set `LOGRUN_GIT_WAIT_MS_MAX=0`.
+With `--no-git`, `logrun` does not look at the Git repository, and the record says `off`. This is
+for one run only, and not for commands that use `logrun` themselves. For those, or for a whole
+session, set `LOGRUN_GIT_WAIT_MS_MAX=0`.
+
+With `--record-env`, the record also contains all environment variables that the command received.
+**They are stored as they are, including passwords and tokens.** This is for one run only as well.
+There is no setting for it, but an alias can always add it: `alias logrun='logrun --record-env'`.
 
 The command must be a program. Shell built-ins, functions, aliases and pipelines need a shell:
 
@@ -167,6 +172,50 @@ ORDER BY run_id;
 To find runs in a "dirty" repository, in which anything differed from the commit, use
 `WHERE modified = 1 OR untracked = 1`.
 
+The next three are about runs with `--record-env`.
+
+**An environment variable** of run 42. Without the last condition, you see all of them. No line
+means that the variable was not set, or that no environment was recorded:
+
+```sql
+SELECT key, value
+FROM run_environment, json_each(variables)
+WHERE run_id = 42 AND key = 'CC';
+```
+
+**What differs** between the environments of runs 41 and 42:
+
+```sql
+SELECT key, max(CASE run_id WHEN 41 THEN value END) AS run_41,
+       max(CASE run_id WHEN 42 THEN value END) AS run_42
+FROM run_environment, json_each(variables)
+WHERE run_id IN (41, 42)
+GROUP BY key
+HAVING run_41 IS NOT run_42;
+```
+
+A variable that was not set is NULL. `sqlite3` shows NULL and an empty value in the same way, unless
+you enter `.nullvalue NULL` first.
+
+**Runs in which `CC` was `clang`**:
+
+```sql
+SELECT run_id, command, outcome, exit_code
+FROM runs JOIN run_environment USING (run_id)
+WHERE iif(typeof(variables) = 'text', json_extract(variables, '$."CC"'), NULL) = 'clang'
+ORDER BY run_id;
+```
+
+If you see "malformed JSON", the environment contains bytes that are not text, or it is unusually
+large. Then it is stored in another form. To read it, enter
+`SELECT writefile('environment', variables) FROM run_environment WHERE run_id = 42;`, and after that
+`tr '\0' '\n' <environment` in the shell. Delete this file afterwards, because it can contain
+secrets too. The third query skips such runs.
+
+Some programs start others with unusual environments. If a name occurs twice, the first query shows
+both, the second compares only the larger value, and the third uses the first one. An entry without
+an equals sign looks like a variable that was not set in the second and third query.
+
 ### What a record says
 
 | Column of `runs` | Meaning |
@@ -207,6 +256,13 @@ about it. These are the reasons in `problem`:
 | `the system does not allow it` | The lookup could not be set up, for example because there is no `/dev/null`. |
 | `the lookup ended unexpectedly` | A fault in `logrun`. |
 
+`run_environment` has a row for each run with `--record-env`. Its column `variables` holds all
+environment variables that the command received at its start, in their order. As a rule, this is a
+JSON object like `{"SHELL":"/bin/bash","CC":"clang"}`. If the variables contain bytes that are not
+UTF-8 text, or if the object would have more than 8 MiB, it is a BLOB with entries like `CC=clang`,
+each followed by a zero byte. Runs without a row were started without the flag, or recorded by a
+version that did not have it.
+
 ### Delete runs
 
 Old runs are deleted automatically (see [Limits](#limits)). To delete run 42 yourself:
@@ -216,6 +272,7 @@ BEGIN;
 DELETE FROM run_output WHERE run_id = 42;
 DELETE FROM run_arguments WHERE run_id = 42;
 DELETE FROM run_git WHERE run_id = 42;
+DELETE FROM run_environment WHERE run_id = 42;
 DELETE FROM runs WHERE run_id = 42;
 COMMIT;
 ```
@@ -223,6 +280,25 @@ COMMIT;
 New runs use the space again. To make the file smaller, run `PRAGMA incremental_vacuum;`. Deleted
 output can remain in the file until something else is written there. To get rid of everything,
 delete the folder of the store while no `logrun` is running.
+
+### Remove environment variables
+
+From run 42, or from all runs if you leave out the condition. Everything else in the records stays:
+
+```sql
+DELETE FROM run_environment WHERE run_id = 42;
+```
+
+What was deleted can remain in the files until something else is written there. To make sure that
+nothing is left, for example before you pass the store on, run this while no `logrun` is running:
+
+```sql
+VACUUM;
+PRAGMA wal_checkpoint(TRUNCATE);
+```
+
+The answer has to be `0|0|0`. This writes the whole store again and needs up to twice its size as
+free space.
 
 ## Settings
 
@@ -254,7 +330,8 @@ These three can be changed with the settings above. The following are fixed:
 | Segments with exact timing | 8,192 per run | Later output is collected into 64 KiB segments, so times are coarser. It is saved just as often. |
 | Unsaved output | 1 MiB, 2,048 pieces or 250 ms | It is committed. |
 | Unsaved last part | 500 ms | Its changed blocks are saved. |
-| Database memory | 8 MiB, of which 2 MiB cache | Treated as a storage failure. |
+| Database memory | 8 MiB, of which 2 MiB cache. While environment variables are stored, their size in addition | Treated as a storage failure. |
+| Environment variables of a run | 8 MiB, or 1,000,000 variables | JSON that is longer is replaced by the plain bytes. If those are longer too, the run is not recorded, with a warning. Linux accepts at most 6 MiB. |
 | Waiting for another program's lock | 60 seconds | Treated as a storage failure. If the command has to wait too, `LOGRUN_STORAGE_WAIT_MS_MAX` ends it earlier. |
 | Attempts to mark a run incomplete | 10, with pauses doubling from 1 second (8.5 minutes in total) | The record stays `unfinished`. |
 | Write-ahead log | 4 MiB | It is merged into the database file: during a pause, once the run has lasted 10 ms per MiB of the log, or at the end of a run if the log is up to 8 MiB. |
@@ -321,6 +398,14 @@ These three can be changed with the settings above. The following are fixed:
 
 ## Changes
 
+The first version that can record environment variables:
+
+- It does so only for runs with the new flag `--record-env`.
+- Stores of earlier versions get the table `run_environment` on first use. No record is changed.
+- Earlier versions can use the same store, even at the same time. They do not know the flag, and
+  their records contain no environment variables. If they delete a run, its variables are deleted as
+  well.
+
 The first version that records Git information:
 
 - It looks up the state of the Git repository before each command, which takes a few milliseconds in
@@ -378,9 +463,10 @@ With `docker`, use `--user "$(id -u):$(id -g)"` instead of `--userns=keep-id`. T
 options are in the [Containerfile](tests/alpine/Containerfile).
 
 The design is described in [specs/001-command-capture](specs/001-command-capture/plan.md), for the
-independence from glibc in [specs/003-drop-glibc](specs/003-drop-glibc/plan.md), and for Git
-information in [specs/004-git-commit-history](specs/004-git-commit-history/plan.md). The rules for
-the code are in the [constitution](.specify/memory/constitution.md).
+independence from glibc in [specs/003-drop-glibc](specs/003-drop-glibc/plan.md), for Git
+information in [specs/004-git-commit-history](specs/004-git-commit-history/plan.md), and for
+environment variables in [specs/006-record-environment](specs/006-record-environment/plan.md). The
+rules for the code are in the [constitution](.specify/memory/constitution.md).
 
 ### System tests
 

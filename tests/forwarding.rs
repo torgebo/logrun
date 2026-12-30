@@ -98,8 +98,19 @@ const FOLDER: &str = "folder";
 /// record must be complete and consistent, and say the same about Git, as `lookup` and `modified`.
 /// With `off`, the tool gets the flag for that.
 fn compare_in(name: &str, prepare: fn(&Place), lookup: &str, modified: Option<i64>) {
+    let flags = if lookup == "off" { "--no-git" } else { "" };
+    compare_with_flags(name, flags, prepare, lookup, modified);
+}
+
+fn compare_with_flags(
+    name: &str,
+    flags: &str,
+    prepare: fn(&Place),
+    lookup: &str,
+    modified: Option<i64>,
+) {
     assert!(SCENARIOS.len() >= 30);
-    let tool = if lookup == "off" { format!("{LOGRUN} --no-git") } else { LOGRUN.to_owned() };
+    let tool = format!("{LOGRUN} {flags}");
     let place = Place::in_memory(name);
     let direct = Place::in_memory(&format!("{name}-direct"));
     prepare(&place);
@@ -120,6 +131,10 @@ fn compare_in(name: &str, prepare: fn(&Place), lookup: &str, modified: Option<i6
     let query = "SELECT count(*) FROM runs WHERE stdout_size_bytes != (SELECT
         coalesce(sum(length(bytes)), 0) FROM run_output WHERE run_id = runs.run_id AND stream = 1)";
     assert_eq!(place.number(query), 0);
+    let environments = place.number("SELECT count(*) FROM run_environment");
+    let is_expected =
+        if flags.contains("--record-env") { environments > runs } else { environments == 0 };
+    assert!(is_expected, "{environments} environments with the flags '{flags}'");
     // One scenario changes to another folder, which only the lookup notices.
     let modified = modified.map_or("NULL".to_owned(), |modified| modified.to_string());
     let query = format!(
@@ -172,6 +187,15 @@ fn commands_in_a_damaged_repository_behave_the_same() {
 fn commands_with_the_flag_behave_the_same() {
     let prepare = |place: &Place| Repository::new(place, FOLDER).write("a", "changed\n");
     compare_in("scenarios-flag", prepare, "off", None);
+}
+
+/// Goal: 006/FR-012, SC-003: recording the environment changes nothing, alone and together with the
+/// other flag. Method: the same with `--record-env`.
+#[test]
+fn commands_with_a_recorded_environment_behave_the_same() {
+    compare_with_flags("scenarios-env", "--record-env", create_folder, "no_repository", None);
+    let prepare = |place: &Place| drop(Repository::new(place, FOLDER));
+    compare_with_flags("scenarios-both", "--record-env --no-git", prepare, "off", None);
 }
 
 /// Both runs have a folder of their own, whose name shows up in their environment.
@@ -257,6 +281,20 @@ fn the_tool_reports_its_own_problems() {
         (&["--no-gti", "ls"], 125, "logrun: unknown option '--no-gti'; see 'logrun --help'\n"),
         (&["--no-git=1", "ls"], 125, "logrun: unknown option '--no-git=1'; see 'logrun --help'\n"),
         (&["--no-git", "-x", "ls"], 125, "logrun: unknown option '-x'; see 'logrun --help'\n"),
+        (&["--record-env"], 125, "logrun: no command given; see 'logrun --help'\n"),
+        (&["--record-env", "--"], 125, "logrun: no command given; see 'logrun --help'\n"),
+        (
+            &["--record-evn", "ls"],
+            125,
+            "logrun: unknown option '--record-evn'; see 'logrun --help'\n",
+        ),
+        (
+            &["--record-env=PATH", "ls"],
+            125,
+            "logrun: unknown option '--record-env=PATH'; see 'logrun --help'\n",
+        ),
+        (&["--env", "ls"], 125, "logrun: unknown option '--env'; see 'logrun --help'\n"),
+        (&["--record-env", "-x", "ls"], 125, "logrun: unknown option '-x'; see 'logrun --help'\n"),
         (&["no-such-command"], 127, "logrun: no-such-command: command not found\n"),
         (&["./missing"], 127, "logrun: ./missing: command not found\n"),
         (&["/etc/passwd"], 126, "logrun: /etc/passwd: cannot be executed: Permission denied\n"),
@@ -299,7 +337,7 @@ fn messages_are_cut_after_1_kib() {
 }
 
 /// Goal: help and version are the only things the tool prints on stdout. Method: ask for both, also
-/// after the flag, and once with a stdout that does not accept them.
+/// after the flags, and once with a stdout that does not accept them.
 #[test]
 fn help_and_version_go_to_stdout() {
     let place = Place::new("help");
@@ -309,6 +347,8 @@ fn help_and_version_go_to_stdout() {
         assert_eq!(output.stderr, b"");
         assert_eq!(output.status.code(), Some(0));
         assert_eq!(run(&mut place.logrun(&["--no-git", option])), output);
+        assert_eq!(run(&mut place.logrun(&["--record-env", option])), output);
+        assert_eq!(run(&mut place.logrun(&["--no-git", "--record-env", option, "x"])), output);
         let script = format!("{LOGRUN} {option} >/dev/full");
         let output = run(place.command("bash").args(["-c", &script]));
         assert_eq!(output.status.code(), Some(125));

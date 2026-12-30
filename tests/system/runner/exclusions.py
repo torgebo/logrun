@@ -13,12 +13,12 @@ class Exclusion:
 
 
 _OLD_CLIENT = "the supplier's sqlite3 3.26 cannot open the store. The README asks for 3.37"
-_APPROVED = "2026-12-28"
 
 EXCLUSIONS: tuple[Exclusion, ...] = (
-    Exclusion("C22", "failed runs", "almalinux-8", _OLD_CLIENT, _APPROVED),
-    Exclusion("C22", "output, arguments and deletion", "almalinux-8", _OLD_CLIENT, _APPROVED),
-    Exclusion("C22", "runs of a commit", "almalinux-8", _OLD_CLIENT, _APPROVED),
+    Exclusion("C22", "failed runs", "almalinux-8", _OLD_CLIENT, "2026-12-28"),
+    Exclusion("C22", "output, arguments and deletion", "almalinux-8", _OLD_CLIENT, "2026-12-28"),
+    Exclusion("C22", "runs of a commit", "almalinux-8", _OLD_CLIENT, "2026-12-28"),
+    Exclusion("C22", "environments", "almalinux-8", _OLD_CLIENT, "2026-12-30"),
 )
 
 

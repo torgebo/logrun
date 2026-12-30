@@ -70,3 +70,28 @@ case "$found" in
     "complete||$(git rev-parse HEAD)|0|0" | "incomplete|the system does not allow it|||") ;;
     *) fail "the Git information is wrong" ;;
 esac
+
+# The command itself prints what it has received. The entry with a byte that is not text makes the
+# tool store the bytes as they are, so both can be compared without reading JSON.
+for bytes in text "$(printf 'not text \377')"; do
+    BYTES="$bytes" qemu-aarch64 "$program" --record-env cat /proc/self/environ >/tmp/seen
+    kind="$(sqlite3 "$LOGRUN_STORE_PATH" "SELECT typeof(variables) FROM run_environment
+        ORDER BY run_id DESC LIMIT 1")"
+    echo "environment as $kind, $(wc -c </tmp/seen) bytes"
+    case "$kind" in
+        text)
+            found="$(sqlite3 "$LOGRUN_STORE_PATH" "SELECT value FROM run_environment,
+                json_each(variables) WHERE key = 'BYTES' ORDER BY run_id DESC LIMIT 1")"
+            test "$found" = "$bytes" || fail "the variable in the record differs"
+            ;;
+        blob)
+            sqlite3 "$LOGRUN_STORE_PATH" "SELECT writefile('/tmp/stored', variables)
+                FROM run_environment ORDER BY run_id DESC LIMIT 1" >/tmp/size
+            cmp /tmp/seen /tmp/stored || fail "the environment in the record differs"
+            ;;
+        *) fail "there is no environment in the record" ;;
+    esac
+done
+test "$kind" = blob || fail "bytes that are not text were stored as text"
+count="$(sqlite3 "$LOGRUN_STORE_PATH" 'SELECT count(*) FROM run_environment')"
+test "$count" -eq 2 || fail "there is an environment without the flag"

@@ -281,9 +281,10 @@ def power_failure(context):
     _expect_usable(context, len(after.runs))
 
 
-def at_once(count, store):
+def at_once(count, store, flag=""):
     """A script that starts runs which wait for each other, so all of them exist together. Without
-    a store, the tool chooses its default."""
+    a store, the tool chooses its default. Every second run, those with odd numbers, gets the
+    flag."""
     setting = f"export LOGRUN_STORE_PATH={store}" if store else "unset LOGRUN_STORE_PATH"
     here = "/tmp/at-once"
     wait = f"while [ $(ls {here} | wc -l) -lt {count} ]; do sleep 0.5; done"
@@ -291,7 +292,8 @@ def at_once(count, store):
 {setting}
 i=0
 while [ $i -lt {count} ]; do
-    /usr/local/bin/logrun sh -c '>{here}/'$i'; {wait}; echo run '$i &
+    if [ $((i % 2)) = 1 ]; then flag={flag}; else flag=; fi
+    /usr/local/bin/logrun $flag sh -c '>{here}/'$i'; {wait}; echo run '$i &
     i=$((i+1))
 done
 wait

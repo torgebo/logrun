@@ -51,7 +51,7 @@ scenario and 2 extended ones on 13 test systems
 
 | Principle | Before research | After design | How the design meets it |
 |-----------|-----------------|--------------|-------------------------|
-| I. Safety, performance, experience | Pass | Pass | Secrets are stored only on request, and the help says so. Estimates are below and measured with a prototype. |
+| I. Safety, performance, experience | Pass | Pass | Secrets are stored only on request, and the help says so. The need for resources is measured below. |
 | II. Limits | Pass | Pass | The value has at most 8 MiB and 1,000,000 variables. The list is gone through once to find the size and once to write, without recursion. |
 | III. Memory at startup | Pass | Pass | The value is prepared before the command starts, with its exact size. SQLite always has a hard limit: 8 MiB, and while the record is created, 8 MiB plus the size of the value, which is known at startup. |
 | IV. Assertions and errors | Pass | Pass | Finding the size and writing use the same code, and an assertion compares the results. Too large an environment is an expected failure with a warning, not a fault. |
@@ -65,12 +65,13 @@ No exceptions are needed.
 
 ### Resource estimates (Principle I)
 
-Measured with the prototype on the developer's computer (release build, medians), for a whole run of `true`:
+Measured with the finished program on the developer's computer (release build, medians), for a whole run of
+`true`:
 
 | Resource | Without the flag | 5 KB, as usual | 64 KiB | Largest |
 |----------|------------------|----------------|--------|---------|
-| Additional time | Not measurable, 0.1 ms at most | 0.1 ms | 0.5 ms | 29 ms (3.6 MB) |
-| Memory of the tool | 3.1 MiB as before | The same | About 0.2 MiB more (estimated) | 21.9 MiB instead of 8.8 MiB (5.6 MiB) |
+| Additional time | Not measurable | Less than 0.1 ms | 0.4 ms | 9 ms (1.5 MiB) |
+| Memory of the tool | 3.0 MiB, before 2.9 MiB | 3.1 MiB | About 0.2 MiB more (estimated) | 21.8 MiB instead of 8.7 MiB (5.6 MiB) |
 | Disk, for each run | Nothing | About 6 KB | About 70 KB | Up to 8 MiB |
 | Network | None | None | None | None |
 

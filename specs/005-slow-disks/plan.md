@@ -150,6 +150,10 @@ still has a single thread then. It opens the store only after the command has be
 (001/R9). If the command cannot be started or its output cannot be captured, the tool tells the storage
 process to end before it goes on.
 
+With `--record-env` (spec 006), the facts about the start contain the environment, which can have 8 MiB.
+Today, one thread stores it and gives its memory back. With two processes, both have a copy, so both have
+to give it back. The tests of this feature also run with the flag.
+
 ### Loop of the storage process
 
 `recorder.rs` keeps its loop. Three things are new:

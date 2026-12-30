@@ -164,7 +164,7 @@ fn record(setup: Setup) {
         started: Instant::now(),
         is_merged: false,
     };
-    let result = recorder.begin(setup.files, &setup.start).and_then(|()| recorder.work());
+    let result = recorder.begin(setup.files, setup.start).and_then(|()| recorder.work());
     if let Err(problem) = result {
         return recorder.give_up(problem);
     }
@@ -201,14 +201,16 @@ impl Recorder {
         }
     }
 
-    /// Opens the store and creates the record.
-    fn begin(&mut self, files: Option<StoreFiles>, start: &RunStart) -> Result<(), Problem> {
+    /// Opens the store and creates the record. Then nobody needs the facts about the start any
+    /// more, of which the environment can be large. Their memory is given back.
+    fn begin(&mut self, files: Option<StoreFiles>, start: RunStart) -> Result<(), Problem> {
         assert!(self.run_id.is_none());
         let Some(files) = files else {
             return Err(Problem::NoLocation);
         };
         let store = self.store.insert(Store::open(files, self.monitor)?);
-        let run_id = store.create_run(start)?;
+        let run_id = store.create_run(&start)?;
+        drop(start);
         assert!(run_id > 0);
         self.run_id = Some(run_id);
         self.check();

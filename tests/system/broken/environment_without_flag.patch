@@ -1,0 +1,17 @@
+The tool records the environment of every run, whether the user has asked for it or not.
+
+Scenario: C32
+System: alpine-3.25
+Requirement: 006/FR-007
+
+--- a/src/run.rs
++++ b/src/run.rs
+@@ -71,7 +71,7 @@
+         Err(error) => run_unrecorded(command[0], &program, None, error),
+     };
+     let mut start = describe(command, &program, git);
+-    if is_with_environment {
++    if is_with_environment || true {
+         // The command receives the same list in a moment, and nothing changes it before.
+         start.environment = Some(Environment::new(environment()));
+     }

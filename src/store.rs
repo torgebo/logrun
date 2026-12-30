@@ -1,6 +1,7 @@
 //! The store: creating and checking it, writing records, and keeping it within its size limit.
 //! `contracts/store.sql` is the layout, and `data-model.md` explains the rules.
 
+use crate::environment::{Environment, TooLarge};
 use crate::git::GitInformation;
 use crate::limits::{self, signed};
 use crate::outcome::Outcome;
@@ -23,17 +24,18 @@ const LAYOUT_COMMAND: &CStr =
         Err(_) => panic!("the layout contains no zero bytes"),
     };
 
-/// The last statement of the layout, for stores of versions that did not record Git information.
-/// The layout version stays the same, because those versions can go on using the store (004/R6).
-const GIT_TABLE_COMMAND: &CStr = {
-    let start = b"CREATE TABLE run_git ";
+/// The end of the layout, for stores of versions that recorded no Git information or environment.
+/// It creates only what is missing. The layout version stays the same, because those versions can
+/// go on using the store (004/R6, 006/R2).
+const LATER_TABLES_COMMAND: &CStr = {
+    let start = b"CREATE TABLE IF NOT EXISTS run_git ";
     let mut rest = LAYOUT_COMMAND.to_bytes_with_nul();
     while !begins_with(rest, start) {
         assert!(rest.len() > start.len(), "the layout contains the table");
         rest = rest.split_at(1).1;
     }
     match CStr::from_bytes_with_nul(rest) {
-        Ok(table) => table,
+        Ok(tables) => tables,
         Err(_) => panic!("the layout contains no zero bytes"),
     }
 };
@@ -155,6 +157,8 @@ pub struct RunStart {
     pub working_directory: Option<Vec<u8>>,
     pub started_at_us: i64,
     pub git: GitInformation,
+    /// `None` if the user has not asked for it.
+    pub environment: Option<Result<Environment, TooLarge>>,
 }
 
 /// One row of `run_output`.
@@ -271,31 +275,30 @@ fn build(files: &StoreFiles, monitor: &'static Monitor) -> Result<(), Problem> {
     files::sync(&files.temporary).map_err(|error| Problem::System(Step::CreateStore, error))
 }
 
-/// Adds the table for Git information to a store of an earlier version. If several runs do so at
-/// the same time, the first one adds it and the others find it there. The time does not depend on
-/// the number of runs in the store (004/FR-013).
-fn add_git_table(database: &Database, read_version: &mut Statement) -> Result<(), Problem> {
+/// Adds the tables that a store of an earlier version lacks. If several runs do so at the same
+/// time, the first one adds them and the others find them there. The time does not depend on the
+/// number of runs in the store (004/FR-013, 006/FR-017).
+fn add_later_tables(database: &Database, read_version: &mut Statement) -> Result<(), Problem> {
     assert!(!database.is_in_transaction());
-    if has_git_table(database)? {
+    if has_later_tables(database)? {
         return Ok(());
     }
     database.begin()?;
     // Both may have changed while this run waited for its turn. After an error, the connection is
     // closed, which takes the transaction back.
     check_layout(APPLICATION_ID, unsigned(read_version)?)?;
-    if !has_git_table(database)? {
-        database.execute(GIT_TABLE_COMMAND)?;
-    }
+    database.execute(LATER_TABLES_COMMAND)?;
     database.commit()?;
     assert!(!database.is_in_transaction());
     Ok(())
 }
 
-fn has_git_table(database: &Database) -> Result<bool, Problem> {
-    let count = c"SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'run_git'";
+fn has_later_tables(database: &Database) -> Result<bool, Problem> {
+    let count = c"SELECT count(*) FROM sqlite_schema
+        WHERE type = 'table' AND name IN ('run_git', 'run_environment')";
     let count = unsigned(&mut database.prepare(count)?)?;
-    assert!(count <= 1, "names of tables are unique");
-    Ok(count == 1)
+    assert!(count <= 2, "names of tables are unique");
+    Ok(count == 2)
 }
 
 impl Store {
@@ -321,7 +324,7 @@ impl Store {
         let mut read_version = database.prepare(c"PRAGMA user_version")?;
         let mut read_application = database.prepare(c"PRAGMA application_id")?;
         check_layout(unsigned(&mut read_application)?, unsigned(&mut read_version)?)?;
-        add_git_table(&database, &mut read_version)?;
+        add_later_tables(&database, &mut read_version)?;
         let locks =
             LockFile::open(&files.lock).map_err(|error| Problem::System(Step::LockRun, error))?;
         let save_row = database.prepare(
@@ -383,6 +386,11 @@ impl Store {
     /// Fails if the record cannot be written.
     pub fn create_run(&mut self, start: &RunStart) -> Result<u64, Problem> {
         assert!(!start.command.is_empty());
+        let environment = match &start.environment {
+            None => None,
+            Some(Ok(environment)) => Some(environment),
+            Some(Err(TooLarge)) => return Err(Problem::EnvironmentTooLarge),
+        };
         self.begin()?;
         self.database
             .prepare(
@@ -409,6 +417,9 @@ impl Store {
             ])?;
         }
         self.save_git_information(run_id, &start.git)?;
+        if let Some(environment) = environment {
+            self.save_environment(run_id, environment)?;
+        }
         self.locks.hold(run_id).map_err(|error| Problem::System(Step::LockRun, error))?;
         self.commit()?;
         Ok(run_id)
@@ -433,6 +444,16 @@ impl Store {
                 known(git.modified),
                 known(git.untracked),
             ])?;
+        self.expect_changed_rows(1)
+    }
+
+    fn save_environment(&mut self, run_id: u64, environment: &Environment) -> Result<(), Problem> {
+        assert!(run_id > 0);
+        assert!(self.database.is_in_transaction(), "it appears together with its run");
+        let values = [Value::Integer(signed(run_id)), environment.value()];
+        self.database
+            .prepare(c"INSERT INTO run_environment (run_id, variables) VALUES (?, ?)")?
+            .run_with_large_value(&values, environment.size_bytes())?;
         self.expect_changed_rows(1)
     }
 

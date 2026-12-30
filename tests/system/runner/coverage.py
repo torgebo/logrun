@@ -9,6 +9,7 @@ SPECIFICATIONS = {
     "001": places.PROJECT / "specs" / "001-command-capture" / "spec.md",
     "003": places.PROJECT / "specs" / "003-drop-glibc" / "spec.md",
     "004": places.PROJECT / "specs" / "004-git-commit-history" / "spec.md",
+    "006": places.PROJECT / "specs" / "006-record-environment" / "spec.md",
 }
 # Only these requirements of spec 003 are about the program. The others are about its development.
 LAST_OF_003 = 9
@@ -38,6 +39,20 @@ NOT_CHECKED = {
     "004/FR-020": "The same. `src/invocation.rs` compares all short command lines.",
     "004/FR-021": "The documentation is the same for all systems. `tests/limits.rs` compares it "
                   "with the program.",
+    "006/FR-003": "The layout is the same on all systems. `tests/store_contract.rs`.",
+    "006/FR-004": "Limits of the program itself. `tests/environment.rs` stores the largest "
+                  "environments, and `tests/storage_faults.rs` lets each step fail.",
+    "006/FR-006": "The order of the steps does not depend on the system. `tests/environment.rs`.",
+    "006/FR-009": "Messages are the same on all systems. `tests/environment.rs` searches them.",
+    "006/FR-010": "The documentation is the same for all systems. `src/invocation.rs` compares the "
+                  "help text with the contract.",
+    "006/FR-014": "Reading the arguments does not depend on the system. `src/invocation.rs` and "
+                  "`tests/forwarding.rs`.",
+    "006/FR-015": "The same. `src/invocation.rs` compares all short command lines.",
+    "006/FR-016": "The store is the same file on all systems. `tests/environment.rs` and "
+                  "`tests/shared_store.rs`.",
+    "006/FR-018": "The same. `tests/shared_store.rs`.",
+    "006/FR-020": "Limits of the program itself. `tests/limits.rs`.",
 }
 
 

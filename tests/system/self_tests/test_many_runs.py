@@ -20,7 +20,7 @@ def run(number, output=None, recording="complete"):
     """The record of `echo run NUMBER`, which has the next higher number in the store."""
     text = b"run %d\n" % number if output is None else output
     return records.Run({"run_id": number + 1, "recording": recording},
-                       ("sh", "-c", f"echo run {number}"), text, b"", None)
+                       ("sh", "-c", f"echo run {number}"), text, b"", None, None)
 
 
 class ManyRunsTest(RunnerTest):

@@ -6,9 +6,9 @@ Requirement: 001/FR-012
 
 --- a/src/recorder.rs
 +++ b/src/recorder.rs
-@@ -204,7 +204,7 @@
-     /// Opens the store and creates the record.
-     fn begin(&mut self, files: Option<StoreFiles>, start: &RunStart) -> Result<(), Problem> {
+@@ -205,7 +205,7 @@
+     /// more, of which the environment can be large. Their memory is given back.
+     fn begin(&mut self, files: Option<StoreFiles>, start: RunStart) -> Result<(), Problem> {
          assert!(self.run_id.is_none());
 -        let Some(files) = files else {
 +        let Some(files) = files.filter(|_| false) else {

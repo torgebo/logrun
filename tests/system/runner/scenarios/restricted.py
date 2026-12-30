@@ -1,4 +1,5 @@
-"""C15 to C21 and C27: other users, containers, limits, the clock, and unusual settings."""
+"""C15 to C21, C27 and C32: other users, containers, limits, the clock, unusual settings, and
+recorded environments."""
 
 import re
 import shlex
@@ -337,6 +338,111 @@ def preloaded_library(context):
     context.expect("001/FR-012", "records", 1, len(context.records().runs))
 
 
+RECORD = "--record-env"
+_HOME = b"HOME=/home/tester"  # Without it, the tool does not know a place for the store.
+UNUSUAL = (
+    _HOME, b"CC=gcc", b"EMPTY=", b"LINES=a\nb\n", b"EQUALS=a=b=c", b"no-equals-sign", b"TWICE=1",
+    b"TWICE=2", b"BASH_FUNC_f%%=() {  echo\n}", b"QUOTES=\"\\/'", b"CONTROL=\x01\x1b[1m\x7f",
+    "GRÜN=ü€😀".encode(), b"=name-is-empty", b"")
+
+
+def unusual_environment(context, entries, words):
+    """Runs words with exactly these entries, which no shell passes on."""
+    helper = context.helper("unusual_environment.py")
+    data = b"".join(entry + b"\0" for entry in entries)
+    return data, context.run((context.python, helper, "usual", *words), tool=False, data=data)
+
+
+def _show(context):
+    """A command that prints what the kernel has given to it. It is found without `PATH`."""
+    return context.remote.check("command -v cat", "tester").strip(), "/proc/self/environ"
+
+
+def _expect_environment(context, words, tool, is_text=True):
+    """The newest record contains exactly what the command has printed."""
+    context.expect("001/FR-004", "end", "exited 0", tool.end)
+    context.expect("001/FR-010", "messages of the tool", (), tool.messages)
+    run = context.expect_record(words, tool)
+    recorded, form = run and run.environment or (None, None)
+    context.expect("006/FR-001", "environment in the record", tool.stdout, recorded)
+    context.expect("006/FR-002", "it is stored as text", is_text, form)
+    return run
+
+
+def usual_environment(context):
+    """Goal: the record contains the environment that the command received (006/FR-001). Method: a
+    login of a user with one more variable, whose command prints its environment."""
+    words = _show(context)
+    tool = context.run((RECORD, *words), tool=True, env={"MARK": "as usual"})
+    entries = tool.stdout.split(b"\0")
+    context.evidence("the command has the variable", b"MARK=as usual" in entries,
+                     f"{len(entries) - 1} variables")
+    _expect_environment(context, words, tool)
+
+
+def _unusual(entries, is_text):
+    def run(context):
+        """Goal: every entry can be restored exactly, and the command gets it as without the tool
+        (006/FR-002, FR-012). Method: a program that asks the system directly gives the entries to
+        the command, once without the tool and once with it."""
+        words = _show(context)
+        data, direct = unusual_environment(context, entries, words)
+        context.evidence("the command has the unusual entries", direct.stdout == data,
+                         direct.stdout)
+        _, tool = unusual_environment(context, entries, (TOOL, RECORD, *words))
+        context.expect("006/FR-012", "environment of the command", direct.stdout, tool.stdout)
+        _expect_environment(context, words, tool, is_text)
+    return run
+
+
+def _files_with(context, text):
+    store, folder = records.default_store(), context.folder / "searched"
+    return records.files_with(context.remote, store, folder, text.encode())
+
+
+def without_the_flag(context):
+    """Goal: without the flag, no variable gets into the store, also right after a run with it
+    (006/FR-007, FR-008). Method: a value that the command has but does not print. A run with the
+    flag shows that the search would have found it."""
+    value = "marker-7c41f09b"  # In no other part, because all of them use the same store.
+    words, env = ("sh", "-c", "echo ${#MARK}"), {"MARK": value}
+    number = 0
+    for flags in ((), (RECORD,), ()):
+        tool = context.run((*flags, *words), tool=True, env=env)
+        context.evidence(f"the command has the variable, flags: {len(flags)}",
+                         tool.stdout == b"%d\n" % len(value), tool.stdout)
+        run = context.expect_record(words, tool)
+        number += 1
+        if flags:
+            found = _files_with(context, value)
+            context.evidence("with the flag, the search finds the value", found != [], found)
+            context.expect("006/FR-005", "it is known that it was recorded", True,
+                           run is not None and run.environment is not None)
+            continue
+        context.expect("006/FR-007", f"environment in record {number}", None,
+                       run and run.environment)
+        if number == 1:
+            context.expect("006/FR-007", "files of the store with the value", [],
+                           _files_with(context, value))
+    with_environment = [run.environment is not None for run in context.records().runs[-3:]]
+    context.expect("006/FR-008", "runs with an environment", [False, True, False],
+                   with_environment)
+
+
+def both_flags(context):
+    """Goal: both flags work together in any order (006/FR-013). Method: both orders, and one flag
+    twice. Without the flags, the same place gives another answer about Git."""
+    words = _show(context)
+    context.compare(("sh", "-c", "exit 0"))
+    git = context.records().runs[-1].git
+    context.evidence("without the flags", git is not None and git[0] != "off", git)
+    for flags in (("--no-git", RECORD), (RECORD, "--no-git"), (RECORD, "--no-git", RECORD)):
+        tool = context.run((*flags, *words), tool=True)
+        run = _expect_environment(context, words, tool)
+        context.expect("006/FR-013", f"Git information with {' '.join(flags)}",
+                       ("off", None, None, None, None), run and run.git)
+
+
 SCENARIOS = (
     scenarios.Scenario("C15", "two users", ("001/FR-018", "001/FR-019"), (
         scenarios.Part("everything is readable by others", two_users),)),
@@ -364,4 +470,13 @@ SCENARIOS = (
     scenarios.Scenario(
         "C27", "preloaded library", ("001/FR-002", "003/FR-001", "003/FR-006"),
         (scenarios.Part("library of the system", preloaded_library),)),
+    scenarios.Scenario(
+        "C32", "environment variables",
+        ("006/FR-001", "006/FR-002", "006/FR-005", "006/FR-007", "006/FR-008", "006/FR-012",
+         "006/FR-013", "006/FR-021"),
+        (scenarios.Part("as usual", usual_environment),
+         scenarios.Part("unusual entries", _unusual(UNUSUAL, True)),
+         scenarios.Part("bytes that are not text", _unusual((*UNUSUAL, b"BYTES=\xff\xfe"), False)),
+         scenarios.Part("without the flag", without_the_flag),
+         scenarios.Part("both flags", both_flags))),
 )

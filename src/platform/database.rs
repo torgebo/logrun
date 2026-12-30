@@ -249,8 +249,7 @@ impl Database {
         };
         let flags = access | sqlite::SQLITE_OPEN_NOMUTEX | sqlite::SQLITE_OPEN_EXRESCODE;
         let mut handle = std::ptr::null_mut();
-        // SAFETY: the limit applies to the whole process and may be set at any time.
-        unsafe { sqlite::sqlite3_hard_heap_limit64(limits::DATABASE_MEMORY_BYTES_MAX as i64) };
+        limit_memory(limits::DATABASE_MEMORY_BYTES_MAX);
         // SAFETY: the path ends with a zero, and the handle is written to a valid place.
         let code = unsafe {
             sqlite::sqlite3_open_v2(path.as_ptr(), &raw mut handle, flags, std::ptr::null())
@@ -457,9 +456,18 @@ impl Database {
         // SAFETY: the function only reads a counter.
         let peak = unsafe { sqlite::sqlite3_memory_highwater(0) };
         assert!(peak >= 0);
-        assert!(peak.unsigned_abs() <= limits::DATABASE_MEMORY_BYTES_MAX);
+        let largest = limits::DATABASE_MEMORY_BYTES_MAX + limits::ENVIRONMENT_SIZE_BYTES_MAX;
+        assert!(peak.unsigned_abs() <= largest);
         peak.unsigned_abs()
     }
+}
+
+/// Sets how much memory SQLite may use in this process, for all connections together.
+fn limit_memory(size_bytes_max: u64) {
+    assert!(size_bytes_max >= limits::DATABASE_MEMORY_BYTES_MAX);
+    // SAFETY: the limit may be set at any time.
+    let before = unsafe { sqlite::sqlite3_hard_heap_limit64(limits::signed(size_bytes_max)) };
+    assert!(before >= 0);
 }
 
 impl Drop for Database {
@@ -486,6 +494,25 @@ impl Statement {
     pub fn run(&mut self, values: &[Value<'_>]) -> Result<(), DatabaseError> {
         assert!(!self.handle.is_null());
         self.query(values, u32::MAX, |_| ())
+    }
+
+    /// The same with a large value, of which SQLite needs a copy. It may use as much memory in
+    /// addition until the statement has ended (006/R4).
+    ///
+    /// # Errors
+    ///
+    /// Fails with the error of the database.
+    pub fn run_with_large_value(
+        &mut self,
+        values: &[Value<'_>],
+        size_bytes: u64,
+    ) -> Result<(), DatabaseError> {
+        assert!(size_bytes > 0);
+        assert!(size_bytes <= limits::ENVIRONMENT_SIZE_BYTES_MAX);
+        limit_memory(limits::DATABASE_MEMORY_BYTES_MAX + size_bytes);
+        let result = self.run(values);
+        limit_memory(limits::DATABASE_MEMORY_BYTES_MAX);
+        result
     }
 
     /// Runs the statement and returns the first column of its first row, if there is one.
@@ -699,6 +726,14 @@ mod tests {
     use super::*;
     use crate::platform::files;
     use std::ffi::CString;
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
+    /// The memory limit applies to all tests of this file together.
+    static MEMORY: Mutex<()> = Mutex::new(());
+
+    fn alone() -> MutexGuard<'static, ()> {
+        MEMORY.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 
     fn database(name: &str) -> (CString, Database) {
         let name = format!("logrun-database-{}-{name}", std::process::id());
@@ -715,6 +750,7 @@ mod tests {
     /// including empty text and text that is no valid UTF-8.
     #[test]
     fn values_are_stored_exactly() {
+        let _alone = alone();
         let (path, database) = database("values");
         database.execute(c"CREATE TABLE t (a ANY, b ANY, c ANY, d ANY) STRICT").unwrap();
         let mut insert = database.prepare(c"INSERT INTO t VALUES (?, ?, ?, ?)").unwrap();
@@ -748,6 +784,7 @@ mod tests {
     /// Goal: a transaction that is taken back leaves nothing behind. Method: insert and roll back.
     #[test]
     fn transactions_can_be_taken_back() {
+        let _alone = alone();
         let (path, database) = database("transactions");
         database.execute(c"CREATE TABLE t (a INTEGER) STRICT").unwrap();
         database.begin().unwrap();
@@ -763,6 +800,7 @@ mod tests {
     /// for a value just below and just above the limit.
     #[test]
     fn the_memory_limit_is_enforced() {
+        let _alone = alone();
         let (path, database) = database("memory");
         let mut length = database.prepare(c"SELECT length(zeroblob(?) || '')").unwrap();
         let below = Value::Integer(limits::signed(limits::DATABASE_MEMORY_BYTES_MAX / 4));
@@ -770,7 +808,41 @@ mod tests {
         let above = Value::Integer(limits::signed(limits::DATABASE_MEMORY_BYTES_MAX + 1));
         let error = length.query_integer(&[above]).unwrap_err();
         assert_eq!(error.group(), ErrorGroup::Memory);
-        assert!(Database::memory_peak_bytes() <= limits::DATABASE_MEMORY_BYTES_MAX);
+        assert!(memory_used_bytes() <= limits::DATABASE_MEMORY_BYTES_MAX);
+        files::unlink(&path).unwrap();
+    }
+
+    fn memory_used_bytes() -> u64 {
+        // SAFETY: the function only reads a counter.
+        unsafe { sqlite::sqlite3_memory_used() }.unsigned_abs()
+    }
+
+    /// Goal: 006/FR-004, FR-020: the largest environment can be stored, and the usual limit applies
+    /// again afterwards. Method: store a value of 8 MiB with and without the additional memory,
+    /// also as a statement that fails. After each, ask for more than the usual limit.
+    #[test]
+    fn large_values_get_additional_memory() {
+        let _alone = alone();
+        let (path, database) = database("large");
+        database.execute(c"PRAGMA journal_mode = WAL; PRAGMA cache_size = -2048").unwrap();
+        database.execute(c"CREATE TABLE t (a INTEGER PRIMARY KEY, b ANY) STRICT").unwrap();
+        let size = limits::ENVIRONMENT_SIZE_BYTES_MAX;
+        let text = "x".repeat(limits::index(size));
+        let mut insert = database.prepare(c"INSERT INTO t VALUES (?, ?)").unwrap();
+        let mut length = database.prepare(c"SELECT length(zeroblob(?) || '')").unwrap();
+        let above = [Value::Integer(limits::signed(limits::DATABASE_MEMORY_BYTES_MAX + 1))];
+        let error = insert.run(&[Value::Integer(1), Value::Text(&text)]).unwrap_err();
+        assert_eq!(error.group(), ErrorGroup::Memory);
+        for (value, is_new) in [(Value::Text(&text), true), (Value::Blob(text.as_bytes()), false)] {
+            let result = insert.run_with_large_value(&[Value::Integer(1), value], size);
+            assert_eq!(result.is_ok(), is_new, "{result:?}");
+            assert!(memory_used_bytes() < limits::DATABASE_MEMORY_BYTES_MAX);
+            let error = length.query_integer(&above).unwrap_err();
+            assert_eq!(error.group(), ErrorGroup::Memory);
+        }
+        // Unlike `length`, this does not have to load the text.
+        let mut stored = database.prepare(c"SELECT sum(octet_length(b)) FROM t").unwrap();
+        assert_eq!(stored.query_integer(&[]), Ok(Some(limits::signed(size))));
         files::unlink(&path).unwrap();
     }
 

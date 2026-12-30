@@ -53,20 +53,7 @@ Versions without this feature report `--no-git` as an unknown option in the same
 
 ## Help text
 
-The beginning becomes:
-
-```text
-Runs a command unchanged and records its output, outcome and timing.
-
-Usage: logrun [--no-git] [--] <command> [argument...]
-       logrun --help
-       logrun --version
-
-Options of logrun come before the command. Everything from the command name
-onward goes to the command. Use -- if the name starts with a dash.
-
-Options:
-  --no-git                   leave out Git information for this run only. For a
-                             whole session, and for commands that use logrun
-                             themselves, set LOGRUN_GIT_WAIT_MS_MAX=0
-```
+The beginning of the help text is in
+[spec 006](../../006-record-environment/contracts/command-line.md#help-text), which has added a flag. About
+`--no-git`, it says: "leave out Git information for this run only. For a whole session, and for commands that
+use logrun themselves, set LOGRUN_GIT_WAIT_MS_MAX=0".

@@ -102,6 +102,13 @@ pub const STORAGE_PAUSE_MS_MAX: u64 = 60_000;
 /// Longest wait for a locked store while the command is not held up by it.
 pub const LOCK_WAIT_MS_MAX: u64 = 60_000;
 
+// Environment variables of a run. Linux accepts at most 6 MiB of them, so these limits are reached
+// only with a kernel that accepts more.
+
+/// Size of the stored value, and the memory that SQLite gets in addition while it stores the value.
+pub const ENVIRONMENT_SIZE_BYTES_MAX: u64 = 8 * MEBIBYTE;
+pub const ENVIRONMENT_ENTRIES_MAX: u64 = 1_000_000;
+
 // Database.
 
 pub const DATABASE_MEMORY_BYTES_MAX: u64 = 8 * MEBIBYTE;
@@ -173,6 +180,22 @@ const _: () = {
     let total = last_parts + QUEUE_SIZE_BYTES + DATABASE_MEMORY_BYTES_MAX + STORAGE_STACK_BYTES;
     assert!(total < 64 * MEBIBYTE, "SC-005");
 };
+const _: () = {
+    // The value exists only until the record has been created. No last part has been kept by then.
+    let segments = STREAMS as u64 * SEGMENT_SIZE_BYTES_MAX;
+    let database = DATABASE_MEMORY_BYTES_MAX + ENVIRONMENT_SIZE_BYTES_MAX;
+    let received = 6 * MEBIBYTE;
+    let environment = received + ENVIRONMENT_SIZE_BYTES_MAX;
+    let total = environment + segments + QUEUE_SIZE_BYTES + database + STORAGE_STACK_BYTES;
+    assert!(total < 64 * MEBIBYTE, "006/SC-005");
+};
+const _: () = assert!(
+    STREAMS as u64 * (HEAD_SIZE_MIB_DEFAULT + TAIL_SIZE_MIB_DEFAULT) * MEBIBYTE
+        + ENVIRONMENT_SIZE_BYTES_MAX
+        < FREE_SIZE_BYTES_MAX,
+    "the free space is enough for the environment as well"
+);
+const _: () = assert!(ENVIRONMENT_SIZE_BYTES_MAX < i32::MAX as u64, "SQLite allows larger values");
 
 /// Converts a size or position for indexing and for library and system calls.
 #[must_use]

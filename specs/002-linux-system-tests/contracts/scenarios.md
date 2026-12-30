@@ -56,12 +56,13 @@ called by its full path, because not every system searches this folder.
 | C20 | During a run, the clock is set forward by one hour, and in a second run back by one hour | The date before and after | The duration is the one that the clock of the developer's computer shows, to one second |
 | C21 | Arguments, folder and output with bytes that are not text, with `LC_ALL` as `C`, `C.UTF-8` and unset | The bytes arrive in the direct run | The same bytes in output and record |
 | C27 | `LD_PRELOAD` names a library of the system | The library is in the memory map of the command | It is not in the memory map of the tool |
+| C32 | A command prints its environment, recorded with `--record-env`: as usual in a login, with entries that no shell passes on, and with bytes that are not text. Then with `--no-git` as well, in both orders. Also a run with the flag between two without it | The output contains the unusual entries, as in a direct run. A search finds a marked value in the files of the store after the run with the flag | The record holds exactly what the command printed. With both flags also `off` for Git. Without the flag, the marked value is in no file of the store, and there is no environment |
 
 ## Reading and moving stores
 
 | ID | Action | Evidence | Expected |
 |----|--------|----------|----------|
-| C22 | All queries of the README, with the supplier's database client | Its version is 3.37 or newer | The results that the README describes |
+| C22 | All queries of the README, with the supplier's database client. Also the deletion of a run and the removal of environment variables | Its version is 3.37 or newer. A search finds the variables before their removal | The results that the README describes. After the removal, the variables are in no file of the store, and nothing else has changed |
 | C23 | A store from Alpine 3.25 (on Alpine: from Debian 13) is copied here and continued, then read there again. For aarch64: from x86_64 | Architecture and system of the origin are recorded in it | Old and new records are the same on both |
 | C24 | The basic scenario, C07 and 32 MiB of output on a kernel with pages of 64 KiB | `getconf PAGESIZE` gives 65536 | As with 4 KiB, with less than 64 MiB of memory |
 
@@ -74,7 +75,7 @@ after all other scenarios, on so few machines at once that each has its processo
 | ID | Action | Evidence | Expected |
 |----|--------|----------|----------|
 | C29 | Runs in a repository that is clean, then modified, with a new file, and with a change that is only added. In a submodule with changes, in a repository of `second`, in one that names programs, in a service with restricted system calls, outside of any repository, and without Git. Once with `--no-git` | Plain Git shows the same state, refuses the repository of `second`, and starts the named programs. The service manager restricts system calls, if it can | The commit and the state are those of plain Git, or the documented reason. No named program is started. The files of the repository are unchanged, also those of Git. With `--no-git`: `off`, Git is not started, and the next run has the information again |
-| C30 | A store of the version before, with 1,000 runs. Then 100 runs at once, and one more that is killed at its start | The table for Git information is missing before, and all 100 ran at the same time | All earlier runs are unchanged, and the 100 have Git information. In emulation, as in C07 |
+| C30 | A store of the first version, with 1,000 runs. Then 100 runs at once, every second one with `--record-env`, and one more that is killed at its start | The tables for Git information and environment variables are missing before, and all 100 ran at the same time | All earlier runs are unchanged, the 100 have Git information, and exactly those with the flag have an environment. In emulation, as in C07 |
 | C31 | Runs in a repository whose disk is stopped, in turns with and without the lookup. The store is on another disk, and the kernel's memory of files is emptied before | Another program that reads there waits for the disk | The command starts at most 110 ms later than without the lookup. Reason: `the time limit was reached`. After the disk responds again, no process is left |
 
 ## Basic scenario

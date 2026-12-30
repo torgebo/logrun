@@ -1,6 +1,7 @@
 import re
 
 from runner import places, systems
+from runner.scenarios import stores
 from self_tests import RunnerTest
 
 README = places.PROJECT / "README.md"
@@ -24,6 +25,21 @@ class DocumentsTest(RunnerTest):
                   for name, kernel, architectures in rows
                   for architecture in architectures.split(", ")}
         self.assertEqual(listed, {(s.name, s.kernel, s.architecture) for s in systems.read()})
+
+    def test_the_statements_of_the_readme_are_found(self):
+        """Goal: C22 tries every statement and mixes none up. Method: the README itself, then with
+        a statement that C22 does not know, and without one of them."""
+        text = README.read_text()
+        found = stores.queries(text)
+        self.assertEqual(found.keys(), stores.STATEMENTS.keys())
+        self.assertEqual(len(set(found.values())), len(found))
+        self.assertTrue(found["deletion"].startswith("BEGIN;"))
+        self.assertEqual(found["removal"], "DELETE FROM run_environment WHERE run_id = 42;\n")
+        more = text.replace("\n## Settings\n", "\n```sql\nSELECT 1;\n```\n\n## Settings\n")
+        for other in (more, text.replace("VACUUM", "")):
+            self.assertNotEqual(other, text)
+            with self.assertRaises(ValueError):
+                stores.queries(other)
 
     def test_the_readme_describes_the_setup(self):
         """Goal: a new developer needs nothing but the README (SC-007). Method: look for every

@@ -3,6 +3,7 @@
 //! The binary is a thin wrapper around this library, so that tests can read stores and play a
 //! terminal user without `unsafe` code of their own.
 
+pub mod environment;
 pub mod git;
 pub mod invocation;
 pub mod limits;

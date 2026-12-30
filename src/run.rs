@@ -1,11 +1,12 @@
 //! One run of the tool. A single loop owns all state: it forwards output, passes on signals and
 //! hands output to the storage thread, and it never blocks except to wait for the next event.
 
+use crate::environment::Environment;
 use crate::git::{self, GitInformation, Lookup};
 use crate::invocation::{self, Invocation};
 use crate::limits;
 use crate::outcome::{Ending, Outcome, STATUS_MISTAKE, StartError, status_of_signal};
-use crate::platform::command::{Change, Child, Program};
+use crate::platform::command::{Change, Child, Program, environment};
 use crate::platform::database::Monitor;
 use crate::platform::descriptors::{Descriptor, ReadOutcome, pipe, read, reserve_standard};
 use crate::platform::fault::{self, Call};
@@ -36,8 +37,10 @@ pub fn main(arguments: &'static [&'static CStr]) -> ! {
         exit(STATUS_MISTAKE)
     };
     let invocation = invocation::parse(arguments.get(1..).unwrap_or_default());
-    let (command, is_without_git) = match invocation {
-        Ok(Invocation::Run { command, is_without_git }) => (command, is_without_git),
+    let (command, is_without_git, is_with_environment) = match invocation {
+        Ok(Invocation::Run { command, is_without_git, is_with_environment }) => {
+            (command, is_without_git, is_with_environment)
+        }
         Ok(Invocation::Help) => print(invocation::HELP),
         Ok(Invocation::Version) => {
             print(concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION"), "\n"))
@@ -67,7 +70,11 @@ pub fn main(arguments: &'static [&'static CStr]) -> ! {
         Ok(ready) => ready,
         Err(error) => run_unrecorded(command[0], &program, None, error),
     };
-    let start = describe(command, &program, git);
+    let mut start = describe(command, &program, git);
+    if is_with_environment {
+        // The command receives the same list in a moment, and nothing changes it before.
+        start.environment = Some(Environment::new(environment()));
+    }
     let started = prepare(start, &settings, was_closed)
         .and_then(|prepared| Ok((start_command(&program, &signals, &prepared)?, prepared)));
     match started {
@@ -361,6 +368,7 @@ fn describe(
         working_directory: directory,
         started_at_us: i64::try_from(since_epoch.as_micros()).unwrap_or(i64::MAX),
         git,
+        environment: None,
     }
 }
 

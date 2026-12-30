@@ -13,6 +13,23 @@ unsafe extern "C" {
     static environ: *const *mut c_char;
 }
 
+/// The environment variables that the command receives, in their order. It is the list that is
+/// passed on when the command starts. Unlike the standard library, this also returns entries
+/// without an equals sign. If there are too many, it returns one more than the limit.
+pub fn environment() -> impl Iterator<Item = &'static CStr> + Clone {
+    // SAFETY: the C library has set the pointer before the program began.
+    let entries = unsafe { environ };
+    assert!(!entries.is_null());
+    let positions = 0..=limits::index(limits::ENVIRONMENT_ENTRIES_MAX);
+    let read = move |position| {
+        // SAFETY: the list ends with a null pointer, and nothing is read after it.
+        let entry = unsafe { *entries.add(position) };
+        // SAFETY: each entry ends with a zero. The tool never changes its environment.
+        (!entry.is_null()).then(|| unsafe { CStr::from_ptr(entry) })
+    };
+    positions.map_while(read).fuse()
+}
+
 /// A command that is ready to start. Prepared during startup, so that nothing has to be allocated
 /// later.
 pub struct Program {
@@ -344,6 +361,17 @@ mod tests {
         assert_eq!(find("/etc/passwd", b""), Err(denied));
         assert_eq!(find("/usr/bin", b""), Err(directory));
         assert_eq!(find("/etc/passwd/x", b""), Err(StartError::NotFound));
+    }
+
+    /// Goal: 006/FR-001: the list is that of the process. Method: compare it with the one that the
+    /// system shows.
+    #[test]
+    fn the_whole_environment_is_listed() {
+        let shown = std::fs::read("/proc/self/environ").unwrap();
+        let listed: Vec<u8> = environment().flat_map(CStr::to_bytes_with_nul).copied().collect();
+        assert!(!listed.is_empty());
+        // The message must not contain the environment of the developer.
+        assert!(listed == shown, "{} and {} bytes", listed.len(), shown.len());
     }
 
     /// Goal: the record names the program by its full path. Method: complete relative paths.

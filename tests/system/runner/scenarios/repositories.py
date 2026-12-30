@@ -237,7 +237,7 @@ def without_git_information(context):
 
 
 EARLIER_RUNS = 1_000
-# Runs with an argument and output, as the version before has recorded them.
+# Runs with an argument and output, as the first version has recorded them.
 _FILL = f"""
 WITH RECURSIVE numbers (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers
     WHERE n < {EARLIER_RUNS})
@@ -251,16 +251,17 @@ SELECT run_id, 1, 0, 0, 1, CAST('output' AS BLOB) FROM runs;
 
 
 def _earlier_store(folder):
-    """The file of a store that the version before Git information has created. It is made here,
-    because the SQLite of some systems is too old for it."""
-    layout, mark, _ = (places.PROJECT / "src" / "store.sql").read_text().partition(
-        "-- State of the Git repository")
-    assert mark and "run_git" not in layout
+    """The file of a store that the first version has created, before there were Git information and
+    environments. It is made here, because the SQLite of some systems is too old for it."""
+    layout, mark, later = (places.PROJECT / "src" / "store.sql").read_text().partition(
+        "-- The tables from here on")
+    assert mark and "run_git" in later and "run_environment" in later
     path = folder / "earlier.db"
     path.unlink(missing_ok=True)
     database = sqlite3.connect(path)
     database.executescript(f"{layout}{_FILL}PRAGMA journal_mode = WAL;")
-    found = database.execute("SELECT count(*) FROM sqlite_schema WHERE name = 'run_git'")
+    found = database.execute("SELECT count(*) FROM sqlite_schema "
+                             "WHERE name IN ('run_git', 'run_environment')")
     [count] = found.fetchone()
     database.close()
     return path.read_bytes(), count
@@ -273,20 +274,37 @@ def is_late(git, right):
     return all(fact in (None, known) for fact, known in zip(git[2:], right[2:]))
 
 
+def _expect_environments(context, new):
+    """Exactly the runs with the flag have an environment."""
+    with_flag, with_environment = [], []
+    for run in new:
+        number = int(run.arguments[-1].rpartition(" ")[2])
+        if number % 2 == 1:
+            with_flag.append(number)
+        if run.environment is not None:
+            with_environment.append(number)
+            context.require("006/FR-017", "the environment is that of the run",
+                            b"LOGRUN_GIT_WAIT_MS_MAX=10000\0" in run.environment[0], number)
+    context.expect("006/FR-017", "runs with an environment", with_flag, with_environment)
+    if not context.is_emulated:
+        context.expect("006/FR-017", "their number", 50, len(with_environment))
+
+
 def earlier_store(context):
     """Goal: many first runs of this version prepare an earlier store together, even if one of them
-    is killed, and nothing in it gets lost (001/FR-020, 004/FR-013). Method: a store with 1,000
-    runs, then 100 runs in a repository that wait for each other, and one more that is killed."""
+    is killed, and nothing in it gets lost (001/FR-020, 004/FR-013, 006/FR-017). Method: a store
+    with 1,000 runs, then 100 runs in a repository that wait for each other, every second of them
+    with an environment, and one more that is killed."""
     folder, store = make_repository(context, "for-many"), records.default_store()
     data, tables = _earlier_store(context.folder)
     context.remote.check(f"umask 077; mkdir -p {store.rpartition('/')[0]} && cat >{store}",
                          "tester", data=data)
     before = context.records().runs
-    context.evidence("earlier runs, and tables for Git information",
+    context.evidence("earlier runs, and tables for Git information and environments",
                      (len(before), tables) == (EARLIER_RUNS, 0), (len(before), tables))
     killed = f"{TOOL} true & sleep 0.005; kill -KILL $!"
     script = f"cd {folder}; export LOGRUN_GIT_WAIT_MS_MAX=10000; {killed}\n"
-    answer = context.remote.run(script + storage.at_once(100, None), "tester")
+    answer = context.remote.run(script + storage.at_once(100, None, "--record-env"), "tester")
     lines = [line for line in answer.stderr.splitlines() if b"Killed" not in line]
     context.evidence("runs at the same time", lines[-1:] == [b"100"], answer.stderr)
     expected = [b"run %d" % number for number in range(100)]
@@ -309,6 +327,7 @@ def earlier_store(context):
                        sorted(run.stdout.strip() for run in new if run.recording == "complete"))
         context.expect("004/FR-013", "Git information in the new records", {right},
                        {run.git for run in new})
+    _expect_environments(context, new)
     context.require("001/FR-020", "at most the killed one in addition",
                     len(after) <= EARLIER_RUNS + 101, len(after))
     context.evidence_seen.append(f"records in total: {len(after)}")
@@ -368,7 +387,7 @@ SCENARIOS = (
          scenarios.Part("flag --no-git", without_git_information)),
         packages=("git",), duration_s=60),
     scenarios.Scenario(
-        "C30", "store of the version before", ("001/FR-020", "004/FR-013"),
+        "C30", "store of an earlier version", ("001/FR-020", "004/FR-013", "006/FR-017"),
         (scenarios.Part("100 runs, one is killed", earlier_store),), packages=("git",)),
     scenarios.Scenario(
         "C31", "repository on a stopped disk", ("004/FR-005", "004/FR-008"),

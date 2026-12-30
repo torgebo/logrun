@@ -117,11 +117,14 @@ for the value back.
 
 **Measured** (largest memory use of the tool):
 
-| Environment | Before | With the flag |
-|-------------|--------|---------------|
-| 80 variables, 5 KB | 3.2 MiB | 3.1 MiB |
-| 5,900 variables, 5.6 MiB | 8.8 MiB | 21.9 MiB |
-| 3,900 variables, 7.4 MiB as JSON | 6.9 MiB | 21.8 MiB |
+| Environment | Version before | Without the flag | With the flag | Later in the run |
+|-------------|----------------|------------------|---------------|------------------|
+| 80 variables, 5 KB | 2.9 MiB | 3.0 MiB | 3.1 MiB | 3.1 MiB |
+| 5,900 variables, 5.6 MiB | 8.6 MiB | 8.7 MiB | 21.8 MiB | 10.8 MiB |
+| 390,000 variables of a few bytes | 8.4 MiB | 8.5 MiB | 18.4 MiB | 10.6 MiB |
+| 3,900 variables, 7.4 MiB as JSON | 6.7 MiB | 6.8 MiB | 21.7 MiB | 7.2 MiB |
+
+With 40 MiB of output on each stream and the largest last parts, a development build used up to 52 MiB.
 
 The value exists only until the record has been created. The memory for the last part of the output is
 needed only after that. Both together therefore stay far below 64 MiB.
@@ -144,15 +147,15 @@ command, and prepares the value then. The storage thread writes it in the transa
 - After the start of the command, the tool may not allocate memory (Principle III).
 - Run and environment exist together or not at all, before any output is forwarded (FR-004, FR-006).
 
-**Measured** for the whole run of `true` (median, 400 runs in turns, 16 for the last row):
+**Measured** for the whole run of `true` (median, 600 runs in turns, 30 for the last row):
 
 | Environment | Version before | Without the flag | With the flag |
 |-------------|----------------|------------------|---------------|
-| 5 KB | 2.24 ms | 2.34 ms | 2.44 ms |
-| 64 KiB | 2.65 ms | 2.70 ms | 3.19 ms |
-| 3.6 MB | 28.6 ms | – | 57.1 ms |
+| 5 KB | 2.37 ms | 2.33 ms | 2.37 ms |
+| 64 KiB | 3.19 ms | 3.16 ms | 3.55 ms |
+| 1.5 MiB | – | 21.4 ms | 30.3 ms |
 
-SC-004 allows 1 ms. Differences of about 0.1 ms are within the usual variation.
+SC-004 allows 1 ms. Differences of less than 0.1 ms are within the usual variation.
 
 ## R6: Reading the command line
 
@@ -207,3 +210,8 @@ output, and it still leaves older copies.
 for the same reason as the other three (R3). C32 does not need the supplier's client and runs there.
 
 One complete run on x86_64 is enough (SC-009).
+
+**Result** on 30 December 2026: The complete run on x86_64 took 26 minutes. 340 of 341 passed, and one is
+the approved exclusion of C22 on AlmaLinux 8. C22, C30 and C32 passed on both emulated aarch64 systems. In
+C30, about 80 of the 100 runs at once reached a time limit of the tool there, as before this feature, and
+reported it. `tests/system/check_detection` found all eight broken versions.

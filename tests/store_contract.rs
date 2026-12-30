@@ -2,9 +2,13 @@
 
 mod common;
 
-use common::{Field, LOGRUN, Place, Repository, run, text, wait};
-use logrun::platform::database::Value;
-use std::ffi::OsStr;
+use common::{Earlier, Field, LOGRUN, Place, Repository, run, text, wait};
+use logrun::environment::{Environment, TooLarge};
+use logrun::git::GitInformation;
+use logrun::platform::database::{Access, Monitor, Patience, Value};
+use logrun::report::Problem;
+use logrun::store::{RunStart, Store, StoreFiles};
+use std::ffi::{CStr, CString, OsStr};
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
 use std::process::Stdio;
@@ -13,6 +17,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const CONTRACT: &str = include_str!("../specs/001-command-capture/contracts/store.sql");
 const GIT_CONTRACT: &str =
     include_str!("../specs/004-git-commit-history/contracts/git-information.md");
+const ENVIRONMENT_CONTRACT: &str =
+    include_str!("../specs/006-record-environment/contracts/environment.md");
 const QUICKSTART: &str = include_str!("../specs/001-command-capture/quickstart.md");
 const README: &str = include_str!("../README.md");
 
@@ -32,9 +38,11 @@ fn new_stores_follow_the_contract() {
         'sqlite_%' ORDER BY rowid";
     let tables = place.query(query, &[]);
     let names: Vec<&str> = tables.iter().map(|row| row[0].text()).collect();
-    assert_eq!(names, ["runs", "run_arguments", "run_output", "run_git"]);
+    assert_eq!(names, ["runs", "run_arguments", "run_output", "run_git", "run_environment"]);
+    // SQLite does not keep these words.
+    let contract = CONTRACT.replace("CREATE TABLE IF NOT EXISTS ", "CREATE TABLE ");
     for table in &tables {
-        assert!(CONTRACT.contains(table[1].text()), "{table:?}");
+        assert!(contract.contains(table[1].text()), "{table:?}");
     }
     let options = [
         ("page_size", 16384),
@@ -49,26 +57,67 @@ fn new_stores_follow_the_contract() {
     assert_eq!(place.query("PRAGMA integrity_check", &[])[0][0].text(), "ok");
 }
 
-/// Goal: 004/FR-013: a store of an earlier version gets the table for Git information on its next
-/// use, exactly as in a new store, and keeps its layout version and its runs. Method: create a
-/// store with the earlier layout and a run, use it twice, and compare everything with a new store.
+/// Goal: 004/FR-013, 006/FR-017: a store of either earlier version gets the tables that it lacks on
+/// its next use, exactly as in a new store, and keeps its layout version and its runs. Method:
+/// create such a store with a run, use it twice, and compare everything with a new store.
 #[test]
-fn earlier_stores_get_the_table_for_git_information() {
-    let place = Place::new("earlier");
-    place.create_earlier_store(
-        "INSERT INTO runs (command, started_at_us, recording) VALUES ('old', 7, 'complete')",
-    );
+fn earlier_stores_get_the_missing_tables() {
     let new = Place::new("earlier-compared");
-    for place in [&place, &place, &new] {
-        assert!(run(&mut place.logrun(&["true"])).stderr.is_empty());
+    assert!(run(&mut new.logrun(&["true"])).stderr.is_empty());
+    for version in Earlier::ALL {
+        let place = Place::new(&format!("earlier-{version:?}"));
+        place.create_earlier_store(
+            version,
+            "INSERT INTO runs (command, started_at_us, recording) VALUES ('old', 7, 'complete')",
+        );
+        for _ in 0..2 {
+            assert!(run(&mut place.logrun(&["true"])).stderr.is_empty());
+        }
+        let schema = "SELECT type, name, sql FROM sqlite_schema ORDER BY rowid";
+        assert_eq!(place.query(schema, &[]), new.query(schema, &[]), "{version:?}");
+        assert_eq!(place.number("PRAGMA user_version"), 1);
+        assert_eq!(place.records().len(), 3);
+        assert_eq!(place.records()[0].command.text(), "old");
+        let with_information = place.query("SELECT run_id FROM run_git ORDER BY run_id", &[]);
+        assert_eq!(with_information, [[Field::Number(2)], [Field::Number(3)]]);
+        assert_eq!(place.number("SELECT count(*) FROM run_environment"), 0);
     }
-    let schema = "SELECT type, name, sql FROM sqlite_schema ORDER BY rowid";
-    assert_eq!(place.query(schema, &[]), new.query(schema, &[]));
-    assert_eq!(place.number("PRAGMA user_version"), 1);
-    assert_eq!(place.records().len(), 3);
-    assert_eq!(place.records()[0].command.text(), "old");
-    let with_information = place.query("SELECT run_id FROM run_git ORDER BY run_id", &[]);
-    assert_eq!(with_information, [[Field::Number(2)], [Field::Number(3)]]);
+}
+
+/// Goal: 006/FR-003 to FR-005: an environment without any variable is not the same as none, and
+/// one that is too large leaves no run behind. The tool itself needs a variable to find its store,
+/// so the first cannot be seen from outside. Method: create runs with a store of the test.
+#[test]
+fn every_kind_of_environment_can_be_told_apart() {
+    let place = Place::new("environment-kinds");
+    std::fs::create_dir(place.store_path().parent().unwrap()).unwrap();
+    let path = CString::new(place.store_path().into_os_string().into_encoded_bytes()).unwrap();
+    let monitor = Box::leak(Box::new(Monitor::new(&Patience)));
+    let create = |environment| {
+        Store::open(StoreFiles::new(&path), monitor).unwrap().create_run(&RunStart {
+            command: &[c"test"],
+            program_path: None,
+            working_directory: None,
+            started_at_us: 1,
+            git: GitInformation::OFF,
+            environment,
+        })
+    };
+    let of = |entries: &[&'static CStr]| Some(Environment::new(entries.iter().copied()));
+    assert_eq!(create(None), Ok(1));
+    assert_eq!(create(of(&[])), Ok(2));
+    assert_eq!(create(of(&[c"A=1", c"A=\""])), Ok(3));
+    assert_eq!(create(of(&[c"A=\xff", c""])), Ok(4));
+    assert_eq!(create(Some(Err(TooLarge))), Err(Problem::EnvironmentTooLarge));
+    let rows = place.query("SELECT run_id, variables FROM run_environment ORDER BY run_id", &[]);
+    let object = |text: &str| Field::Text(text.to_owned());
+    let expected = [
+        [Field::Number(2), object("{}")],
+        [Field::Number(3), object(r#"{"A":"1","A":"\""}"#)],
+        [Field::Number(4), Field::Blob(b"A=\xff\0\0".to_vec())],
+    ];
+    assert_eq!(rows, expected);
+    assert_eq!(place.number("SELECT count(*) FROM runs"), 4);
 }
 
 /// Goal: 004/FR-012: Git information goes together with its run. Method: record runs with output up
@@ -202,26 +251,225 @@ fn documented_queries() -> [String; 2] {
     in_quickstart.try_into().unwrap()
 }
 
+/// The only statement in the README that contains a text.
+fn statement_with(part: &str) -> String {
+    let found = statements(README).into_iter().filter(|statement| statement.contains(part));
+    let found: Vec<String> = found.collect();
+    assert_eq!(found.len(), 1, "statements with '{part}'");
+    found[0].clone()
+}
+
 /// Goal: the remaining statements in the README work: listing arguments and deleting a run. Method:
-/// run them as printed, for a store whose run 42 exists.
+/// run them as printed, for a store whose run 42 exists. All others have tests of their own.
 #[test]
 fn statements_in_the_readme_work() {
     let place = Place::new("readme");
-    run(&mut place.logrun(&["echo", "one"]));
+    run(&mut place.logrun_in_small_environment(&["--record-env", "echo", "one"]));
     place.execute("UPDATE sqlite_sequence SET seq = 41 WHERE name = 'runs'");
-    run(&mut place.logrun(&["echo", "two", "three"]));
-    let statements = statements(README);
-    let arguments = place.query(statements[2].trim_end_matches(';'), &[]);
+    run(&mut place.logrun_in_small_environment(&["--record-env", "echo", "two", "three"]));
+    let arguments = statement_with("FROM run_arguments WHERE run_id = 42 ORDER");
+    let arguments = place.query(arguments.trim_end_matches(';'), &[]);
     assert_eq!(arguments.len(), 2);
     assert_eq!(arguments[1][1].text(), "three");
     assert!(place.git_record(42).is_some());
-    place.execute(&statements[5]);
+    place.execute(&statement_with("DELETE FROM runs "));
     assert_eq!(place.record().run_id, 1);
-    for table in ["run_output", "run_arguments", "run_git"] {
-        let count = format!("SELECT count(*) FROM {table} WHERE run_id = 42");
-        assert_eq!(place.number(&count), 0, "{table}");
+    for table in ["run_output", "run_arguments", "run_git", "run_environment"] {
+        let count = |run_id| format!("SELECT count(*) FROM {table} WHERE run_id = {run_id}");
+        assert_eq!(place.number(&count(42)), 0, "{table}");
+        assert!(place.number(&count(1)) > 0 || table == "run_arguments", "{table}");
     }
-    assert_eq!(statements.len(), 6, "every statement is covered");
+    assert_eq!(statements(README).len(), 11, "every statement is covered");
+}
+
+/// Goal: 006/FR-019: the README has the statements of the contract. Method: compare them. The first
+/// block of the contract is the table.
+#[test]
+fn statements_for_environments_are_those_of_the_contract() {
+    let in_contract = statements(ENVIRONMENT_CONTRACT);
+    assert_eq!(in_contract.len(), 6);
+    assert!(CONTRACT.contains(&in_contract[0]), "{}", in_contract[0]);
+    let in_readme = statements(README);
+    for statement in &in_contract[1..] {
+        assert!(in_readme.contains(statement), "{statement}");
+    }
+}
+
+/// A store with environments that differ in every way. Run 1 has none, run 4 is the same as 3, and
+/// run 5 contains bytes that are not text.
+fn store_with_environments(name: &str) -> Place {
+    const FUNCTION: &[u8] = b"BASH_FUNC_f%%=() {  echo\n}";
+    let place = Place::in_memory(name);
+    run(&mut place.logrun_in_small_environment(&["true"]));
+    let earlier: [&[u8]; 8] = [
+        b"CC=gcc",
+        b"OLD=1",
+        b"SAME=x",
+        b"EMPTIED=full",
+        b"LINES=a\nb",
+        b"word",
+        b"TWICE=2",
+        b"TWICE=1",
+    ];
+    let later: [&[u8]; 7] =
+        [b"CC=clang", b"NEW=1", b"SAME=x", b"EMPTIED=", b"LINES=a\nc", FUNCTION, b"TWICE=3"];
+    let bytes: [&[u8]; 2] = [b"CC=clang", b"BYTES=\xff"];
+    for entries in [&earlier[..], &later, &later, &bytes] {
+        let words = [LOGRUN, "--record-env", "/bin/true"];
+        let output = place.run_with_entries(&place.with_store(entries), &words);
+        assert_eq!((output.status.code(), text(&output.stderr)), (Some(0), String::new()));
+    }
+    place
+}
+
+/// Goal: 006/FR-019, SC-008: the README's query for a variable gives the right answer. Method: use
+/// it as printed, changed only in run number and name.
+#[test]
+fn a_variable_is_found_with_the_documented_query() {
+    let place = store_with_environments("environment-variable");
+    let query = statement_with("key = 'CC'");
+    let find = |run_id: i64, name: &str| -> Vec<Field> {
+        let query = query.replace("42", &run_id.to_string()).replace("'CC'", &format!("'{name}'"));
+        let rows = place.query(query.trim_end_matches(';'), &[]);
+        assert!(rows.iter().all(|row| row[0].text() == name));
+        rows.into_iter().map(|mut row| row.remove(1)).collect()
+    };
+    let words = |list: &[&str]| -> Vec<Field> {
+        list.iter().map(|word| Field::Text((*word).to_owned())).collect()
+    };
+    assert_eq!(find(2, "CC"), words(&["gcc"]));
+    assert_eq!(find(3, "CC"), words(&["clang"]));
+    assert_eq!(find(2, "NEW"), [], "not set");
+    assert_eq!(find(1, "CC"), [], "not recorded");
+    assert_eq!(find(3, "EMPTIED"), words(&[""]));
+    assert_eq!(find(2, "LINES"), words(&["a\nb"]));
+    assert_eq!(find(2, "TWICE"), words(&["2", "1"]));
+    assert_eq!(find(2, "word"), [Field::Null]);
+    assert_eq!(find(3, "BASH_FUNC_f%%"), words(&["() {  echo\n}"]));
+
+    let (all, condition) = query.split_once(" AND key = 'CC'").unwrap();
+    assert_eq!(condition, ";");
+    let names = place.query(&all.replace("42", "2"), &[]);
+    let names: Vec<&str> = names.iter().map(|row| row[0].text()).collect();
+    let expected =
+        ["LOGRUN_STORE_PATH", "CC", "OLD", "SAME", "EMPTIED", "LINES", "word", "TWICE", "TWICE"];
+    assert_eq!(names, expected, "all of them, in their order");
+    let not_text = CString::new(query.replace("42", "5")).unwrap();
+    let database = place.database(Access::Read);
+    let result = database.prepare(&not_text).unwrap().query(&[], 10, |_| ());
+    assert!(result.is_err(), "malformed JSON");
+    assert!(README.contains("\"malformed JSON\""));
+}
+
+/// Goal: the same for the differences between two runs. Method: compare runs that differ in every
+/// way, and two that are the same. An entry without an equals sign looks like none, and only the
+/// larger value of a repeated name is compared, as the README says.
+#[test]
+fn differences_are_found_with_the_documented_query() {
+    let place = store_with_environments("environment-differences");
+    let query = statement_with("run_id IN (41, 42)");
+    let find = |one: &str, other: &str| {
+        let query = query.replace("WHEN 41", &format!("WHEN {one}"));
+        let query = query.replace("WHEN 42", &format!("WHEN {other}"));
+        let query = query.replace("(41, 42)", &format!("({one}, {other})"));
+        let rows = place.query(query.trim_end_matches(';'), &[]);
+        let word = |field: &Field| match field {
+            Field::Null => "-".to_owned(),
+            field => field.text().to_owned(),
+        };
+        rows.iter()
+            .map(|row| row.iter().map(word).collect::<Vec<_>>().join("|"))
+            .collect::<Vec<_>>()
+    };
+    let expected = [
+        "BASH_FUNC_f%%|-|() {  echo\n}",
+        "CC|gcc|clang",
+        "EMPTIED|full|",
+        "LINES|a\nb|a\nc",
+        "NEW|-|1",
+        "OLD|1|-",
+        "TWICE|2|3",
+    ];
+    assert_eq!(find("2", "3"), expected);
+    assert_eq!(find("3", "4"), [""; 0]);
+    let swapped = find("3", "2");
+    assert_eq!((swapped.len(), swapped[1].as_str()), (7, "CC|clang|gcc"));
+}
+
+/// Goal: the same for all runs with a value. Method: search for values that some runs have, also
+/// under names with special characters. Runs without an environment or with one that is not text
+/// are skipped.
+#[test]
+fn runs_are_found_by_value_with_the_documented_query() {
+    let place = store_with_environments("environment-value");
+    let query = statement_with("json_extract");
+    let find = |name: &str, value: &str| -> Vec<i64> {
+        let query = query.replace("\"CC\"", &format!("\"{name}\""));
+        let query = query.replace("'clang'", &format!("'{value}'"));
+        let rows = place.query(query.trim_end_matches(';'), &[]);
+        assert!(rows.iter().all(|row| row[1].text() == "/bin/true" && row[3].number() == 0));
+        rows.iter().map(|row| row[0].number()).collect()
+    };
+    assert_eq!(find("CC", "clang"), [3, 4], "run 5 is not text");
+    assert_eq!(find("CC", "gcc"), [2]);
+    assert_eq!(find("CC", "icc"), []);
+    assert_eq!(find("SAME", "x"), [2, 3, 4]);
+    assert_eq!(find("EMPTIED", ""), [3, 4]);
+    assert_eq!(find("LINES", "a\nb"), [2]);
+    assert_eq!(find("BASH_FUNC_f%%", "() {  echo\n}"), [3, 4]);
+    assert_eq!((find("TWICE", "2"), find("TWICE", "1")), (vec![2], vec![]), "the first one counts");
+}
+
+/// Goal: 006/FR-011, SC-002: an environment can be removed, first from one record and then from all
+/// of them, without a change to anything else, and in the end nothing of it is left in the files.
+/// Method: the statements of the README, for a store in which runs have been deleted before.
+#[test]
+fn environments_are_removed_with_the_documented_statements() {
+    const SECRET: &str = "marker-2be05d17";
+    let place = Place::in_memory("environment-removed");
+    for number in 1..=43 {
+        let script = format!("head -c {} /dev/zero", number % 7 * 20_000);
+        let words = ["--record-env", "sh", "-c", &script];
+        let secret = format!("{}{SECRET}", "x".repeat(number % 5 * 9_000));
+        run(place.logrun_in_small_environment(&words).env("SECRET", secret));
+    }
+    let deletion = statement_with("DELETE FROM runs ");
+    for run_id in ["3", "10", "11", "12", "30"] {
+        place.execute(&deletion.replace("42", run_id));
+    }
+    let others = || {
+        let tables = ["runs", "run_arguments", "run_output", "run_git"];
+        tables.map(|table| place.query(&format!("SELECT * FROM {table} ORDER BY 1, 2, 3"), &[]))
+    };
+    let before = others();
+    assert!(before.iter().all(|rows| rows.len() >= 30));
+    let found = statements(README).into_iter().find(|text| text.starts_with("DELETE FROM run_env"));
+    let removal = found.unwrap();
+    place.execute(&removal);
+    assert_eq!(place.recorded_environment(42), None);
+    assert_eq!(place.number("SELECT count(*) FROM run_environment"), 37, "only that one is gone");
+    assert!(others() == before, "something else has changed");
+    assert!(place.count_in_store(SECRET) > 0);
+
+    let (all, condition) = removal.split_once(" WHERE").unwrap();
+    assert_eq!(condition, " run_id = 42;");
+    place.execute(all);
+    // The SQLite of Python stands for the client of the user.
+    let script = "import sqlite3, sys
+database = sqlite3.connect(sys.argv[1], isolation_level=None)
+for statement in sys.argv[2].split(';'):
+    for row in database.execute(statement):
+        print(*row, sep='|')";
+    let clean = statement_with("VACUUM");
+    let mut command = place.command("python3");
+    let output = run(command.args(["-c", script]).arg(place.store_path()).arg(clean));
+    assert_eq!((text(&output.stdout), text(&output.stderr)), ("0|0|0\n".to_owned(), String::new()));
+    assert_eq!(place.count_in_store(SECRET), 0);
+    assert!(others() == before, "something else has changed");
+    let output = run(&mut place.logrun_in_small_environment(&["--record-env", "true"]));
+    assert_eq!((output.status.code(), text(&output.stderr)), (Some(0), String::new()));
+    assert!(place.recorded_environment(44).is_some());
+    assert_eq!(place.query("PRAGMA integrity_check", &[])[0][0].text(), "ok");
 }
 
 /// Goal: 004/FR-012: runs can be found by their commit and by the state of the files, and unknown

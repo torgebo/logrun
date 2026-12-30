@@ -180,6 +180,7 @@ pub enum Problem {
     UnknownVersion(u32),
     /// Another program changed or deleted the record during the run.
     Altered,
+    EnvironmentTooLarge,
     System(Step, SystemError),
     Database(DatabaseError),
 }
@@ -206,6 +207,7 @@ impl fmt::Display for Problem {
                 write!(formatter, "the store has the unknown layout version {version}")
             }
             Self::Altered => formatter.write_str("another program changed or deleted the record"),
+            Self::EnvironmentTooLarge => formatter.write_str("the environment is too large"),
             Self::System(step, error) => {
                 let action = match step {
                     Step::CreateDirectory => "cannot create the directory of the store",
@@ -273,6 +275,7 @@ mod tests {
             assert!(!text.contains("code"), "{text}");
         }
         assert!(Problem::from(DatabaseError::new(1)).to_string().contains("code 1"));
+        assert_eq!(Problem::EnvironmentTooLarge.to_string(), "the environment is too large");
         let error = SystemError::new(13);
         let text = Problem::System(Step::OpenStore, error).to_string();
         assert_eq!(text, "cannot open the store: Permission denied");

@@ -21,7 +21,7 @@ class CoverageTest(RunnerTest):
         self.assertIn("001/FR-026", required)
         self.assertIn("003/FR-009", required)
         self.assertNotIn("003/FR-010", required)
-        self.assertEqual(required[-1], "004/FR-021")
+        self.assertEqual(required[-1], "006/FR-021")
         found = coverage.problems(scenarios.everything(), required, coverage.NOT_CHECKED)
         self.assertEqual(found, [])
 
@@ -38,7 +38,7 @@ class CoverageTest(RunnerTest):
     def test_the_table_of_corner_cases_is_understood(self):
         """Goal: scenarios check what the specification says. Method: rows of each kind."""
         table = coverage.specified()
-        self.assertEqual(len(table), 31)
+        self.assertEqual(len(table), 32)
         self.assertEqual(table["C25"][:3], ("001/FR-002", "001/FR-003", "001/FR-004"))
         self.assertEqual(table["C25"][-2:], ("003/FR-001", "003/FR-002"))
         self.assertEqual(table["C07"], ("001/FR-020",))

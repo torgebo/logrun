@@ -28,6 +28,14 @@ version without this feature has recorded it. The row is written together with t
 output is forwarded, and is not changed afterwards. Its states are described in
 [the feature](../004-git-commit-history/data-model.md#states). It is deleted with its run.
 
+### Environment variables
+
+A run has a row in `run_environment` only if it was started with `--record-env`. It holds all variables
+that the command received, as one value: a JSON object, or a BLOB if that is not possible. The row is
+written together with the run, before any output is forwarded, and is not changed afterwards. Its forms
+are described in [the feature](../006-record-environment/data-model.md#states). It is deleted with its
+run.
+
 ### Output rules
 
 - The bytes of a stream are its segments in `offset_bytes` order. Segments never overlap.
@@ -86,7 +94,7 @@ If a run has a gap and a storage failure, it is `incomplete`. A run never return
 
 - The layout version stays 1. It changes only if an older tool could no longer work with the store
   correctly. A later version of the tool then upgrades an older store in a single transaction.
-- The table `run_git` has been added within version 1. If it is missing, the tool adds it before it
-  records a run, whatever the number of runs. Tools that do not know the table can go on using the
-  store.
+- The tables `run_git` and `run_environment` have been added within version 1. If one is missing, the
+  tool adds it before it records a run. That takes the same time for any number of runs. Tools that do
+  not know the tables can go on using the store.
 - A store with a newer version or a different `application_id` is never written to.

@@ -342,6 +342,36 @@ fn the_flag_costs_nothing_in_a_large_repository() {
     assert_eq!(place.last_git_record().lookup, "off");
 }
 
+/// Goal: 006/SC-004: recording an environment of up to 64 KiB takes at most 1 ms. Method: run `true`
+/// in turns with and without the flag, and compare the medians. With 1.5 MiB, only show the times.
+#[test]
+#[ignore = "measures a release build"]
+fn recording_the_environment_is_fast() {
+    let place = Place::in_memory("environment-speed");
+    for (variables, rounds) in [(80, 400), (1_024, 400), (24_576, 30)] {
+        let start = |words: &[&str]| {
+            let mut command = place.logrun_in_small_environment(words);
+            for number in 0..variables {
+                // With its name, the equals sign and the zero byte, each has 64 bytes.
+                command.env(format!("V{number:05}"), "x".repeat(56));
+            }
+            command
+        };
+        let [with, without] =
+            in_turns(rounds, &mut start(&["--record-env", "true"]), &mut start(&["true"]));
+        println!(
+            "006/SC-004: {variables} variables of 64 bytes: {:.2} ms with the flag, {:.2} ms without",
+            milliseconds(with.0),
+            milliseconds(without.0)
+        );
+        if variables <= 1_024 {
+            assert!(with.0 < without.0 + Duration::from_millis(1), "{with:?} {without:?}");
+        }
+    }
+    let largest = "SELECT max(length(variables)) FROM run_environment";
+    assert!(place.number(largest) > 1_500_000);
+}
+
 /// Goal: 004/SC-003: the command starts at most 10 ms after the time limit, also in the slowest of
 /// 50 runs. Method: let Git wait forever, and let the command print the time at which it runs. That
 /// includes the start of the tool and of the command.

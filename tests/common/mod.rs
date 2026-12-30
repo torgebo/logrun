@@ -39,6 +39,42 @@ pub fn require(program: &str) {
     assert!(is_installed, "not run: the program '{program}' is not installed");
 }
 
+/// Versions whose stores this version has to prepare for itself.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Earlier {
+    /// Commit `d1079e4`.
+    WithoutGit,
+    /// Commit `8a5d1da`. It records Git information, but no environment.
+    WithGit,
+}
+
+impl Earlier {
+    pub const ALL: [Self; 2] = [Self::WithoutGit, Self::WithGit];
+
+    /// The part of the present layout that this version knew.
+    fn layout(self) -> String {
+        let end = match self {
+            Self::WithoutGit => "-- The tables from here on",
+            Self::WithGit => "-- Environment variables with which",
+        };
+        let layout = logrun::store::LAYOUT;
+        let layout = layout[..layout.find(end).unwrap()].replace(" IF NOT EXISTS", "");
+        assert_eq!(layout.contains("CREATE TABLE run_git ("), self == Self::WithGit);
+        assert!(!layout.contains("run_environment"));
+        layout
+    }
+
+    /// A statement that turns a store of this version into one of the present version.
+    pub fn undo(self) -> &'static str {
+        match self {
+            Self::WithoutGit => {
+                "DROP TABLE IF EXISTS run_git; DROP TABLE IF EXISTS run_environment"
+            }
+            Self::WithGit => "DROP TABLE IF EXISTS run_environment",
+        }
+    }
+}
+
 /// A folder of its own for each test, with a store in it.
 pub struct Place {
     pub directory: PathBuf,
@@ -106,11 +142,9 @@ impl Place {
         Database::open(&path, access, monitor).unwrap()
     }
 
-    /// Creates a store as versions did that recorded no Git information, and fills it.
-    pub fn create_earlier_store(&self, statements: &str) {
-        let layout = logrun::store::LAYOUT;
-        let layout = &layout[..layout.find("-- State of the Git repository").unwrap()];
-        assert!(!layout.contains("run_git"));
+    /// Creates a store as an earlier version did, and fills it.
+    pub fn create_earlier_store(&self, version: Earlier, statements: &str) {
+        let layout = version.layout();
         let path = self.store_path();
         std::fs::create_dir(path.parent().unwrap()).unwrap();
         let script = self.directory.join("earlier.sql");
@@ -581,6 +615,98 @@ impl Place {
     pub fn last_git_record(&self) -> GitRecord {
         let run_id = self.number("SELECT max(run_id) FROM runs");
         self.git_record(run_id).expect("each run has a row")
+    }
+}
+
+/// The environment in a record, as entries like `NAME=value`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecordedEnvironment {
+    /// Whether it is stored as text, which is a JSON object.
+    pub is_text: bool,
+    pub entries: Vec<Vec<u8>>,
+}
+
+/// Restores the entries with the JSON reader and the SQLite of Python, so nothing of the tool is
+/// involved. The first line of the answer is the kind of the value.
+const READ_ENVIRONMENT: &str = r#"
+import json, sqlite3, sys
+database = sqlite3.connect(sys.argv[1])
+query = "SELECT variables FROM run_environment WHERE run_id = ?"
+row = database.execute(query, (int(sys.argv[2]),)).fetchone()
+if row is None:
+    kind, entries = b"none", b""
+elif isinstance(row[0], bytes):
+    kind, entries = b"blob", row[0]
+else:
+    pairs = json.loads(row[0], object_pairs_hook=list)
+    assert not any("=" in name for name, _ in pairs)
+    lines = [name if value is None else f"{name}={value}" for name, value in pairs]
+    kind, entries = b"text", "".join(f"{line}\0" for line in lines).encode()
+sys.stdout.buffer.write(kind + b"\n" + entries)
+"#;
+
+/// Splits entries that each end with a zero byte.
+pub fn split_entries(bytes: &[u8]) -> Vec<Vec<u8>> {
+    let Some(entries) = bytes.strip_suffix(b"\0") else {
+        assert!(bytes.is_empty(), "the last entry does not end with a zero byte");
+        return Vec::new();
+    };
+    entries.split(|byte| *byte == 0).map(<[u8]>::to_vec).collect()
+}
+
+impl Place {
+    /// Entries for the tool, of which the first says where the store is.
+    pub fn with_store(&self, entries: &[&[u8]]) -> Vec<Vec<u8>> {
+        let path = self.store_path().into_os_string().into_encoded_bytes();
+        let first = [b"LOGRUN_STORE_PATH=", &path[..]].concat();
+        std::iter::once(first).chain(entries.iter().map(|entry| entry.to_vec())).collect()
+    }
+
+    /// Runs a program with exactly these entries and without a limit for the stack, which would
+    /// also limit the size of the environment.
+    pub fn run_with_entries(&self, entries: &[Vec<u8>], words: &[&str]) -> Output {
+        const START: &str =
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/system/guest/unusual_environment.py");
+        assert!(words[0].starts_with('/'));
+        let input: Vec<u8> =
+            entries.iter().flat_map(|entry| entry.iter().chain(b"\0")).copied().collect();
+        let mut command = self.command("python3");
+        run_with_input(command.args(["-B", START, "unlimited"]).args(words), Some(&input))
+    }
+
+    /// The tool with a small, made-up environment. The one of the developer must not be recorded.
+    pub fn logrun_in_small_environment(&self, arguments: &[&str]) -> Command {
+        let mut command = self.logrun(arguments);
+        command.env_clear().env("LOGRUN_STORE_PATH", self.store_path());
+        command.env("PATH", "/usr/local/bin:/usr/bin:/bin");
+        command
+    }
+
+    /// The environment in the record of a run, if there is one.
+    pub fn recorded_environment(&self, run_id: i64) -> Option<RecordedEnvironment> {
+        let mut command = self.command("python3");
+        let command = command.args(["-c", READ_ENVIRONMENT]).arg(self.store_path());
+        let output = run(command.arg(run_id.to_string()));
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        let line_feed = output.stdout.iter().position(|byte| *byte == b'\n').unwrap();
+        let (kind, entries) = output.stdout.split_at(line_feed);
+        let entries = split_entries(&entries[1..]);
+        match kind {
+            b"none" => None,
+            kind => Some(RecordedEnvironment { is_text: kind == b"text", entries }),
+        }
+    }
+
+    /// How often some bytes are in the files of the store.
+    pub fn count_in_store(&self, wanted: &str) -> usize {
+        let folder = self.store_path().parent().unwrap().to_owned();
+        let files = std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path());
+        let contents: Vec<Vec<u8>> = files.map(|path| std::fs::read(path).unwrap()).collect();
+        assert!(!contents.is_empty());
+        let wanted = wanted.as_bytes();
+        let count =
+            |bytes: &[u8]| bytes.windows(wanted.len()).filter(|part| *part == wanted).count();
+        contents.iter().map(|bytes| count(bytes)).sum()
     }
 }
 
