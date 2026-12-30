@@ -68,7 +68,7 @@ A developer combines the flag with `--no-git`, uses it in an alias, or runs comm
 
 A developer installs the new version and goes on using their existing store. All earlier records are still there, and older versions of the tool can still record into it.
 
-**Why this priority**: The store gets an additional column. Losing records would cost more than the new information is worth.
+**Why this priority**: The layout of the store is extended. Losing records would cost more than the new information is worth.
 
 **Independent Test**: Fill stores with each earlier version, run one command with the new version and the flag, and compare all earlier records. Then record with the earlier version again.
 
@@ -119,7 +119,7 @@ A test passed yesterday and fails today on the same commit. The developer compar
 **What is recorded**
 
 - **FR-001**: With the flag `--record-env` before the command name, the record MUST contain all environment variables that the command received at its start.
-- **FR-002**: The names and values MUST be recorded unaltered and in their order, including empty values, values of several lines, bytes that are not valid text, repeated names, and entries that do not have the usual form.
+- **FR-002**: The names and values MUST be recorded unaltered and in their order, including empty values, values of several lines, bytes that are not valid text, repeated names, and entries that do not have the usual form. If the stored value represents some characters in another way, it MUST be possible to restore the exact entries from it.
 - **FR-003**: All variables of a run MUST be stored together in a single column of the store, with one value per run.
 - **FR-004**: The environment MUST be recorded completely, whatever its size, up to the largest one with which the system starts a command. If it cannot be stored completely, this is a storage failure (001/FR-021), and no part of it MUST be recorded.
 - **FR-005**: Each record MUST show whether the environment was recorded. An empty environment MUST NOT look like one that was not recorded, or the other way round.
@@ -160,7 +160,7 @@ A test passed yesterday and fails today on the same commit. The developer compar
 
 ### Measurable Outcomes
 
-- **SC-001**: In a suite of at least 15 environments, covering all edge cases above that concern their contents, the record holds byte for byte what the command received in 100% of the cases. The suite includes an empty environment, one of more than 5 MiB, and one with a single variable of the largest size that the system allows.
+- **SC-001**: In a suite of at least 15 environments, covering all edge cases above that concern their contents, the entries restored from the record are byte for byte what the command received in 100% of the cases. The suite includes an empty environment, one of more than 5 MiB, and one with a single variable of the largest size that the system allows.
 - **SC-002**: After 100 runs without the flag, the value of a marked variable is found 0 times in all files of the store. After the documented removal of a recorded environment, it is found 0 times as well.
 - **SC-003**: The comparison suite of spec 001 (001/SC-001) passes completely with the flag.
 - **SC-004**: With an environment of up to 64 KiB, a short command with the flag takes at most 1 millisecond longer (median) than without it. Without the flag, it takes at most 1 millisecond longer than with the previous version.
@@ -176,7 +176,7 @@ A test passed yesterday and fails today on the same commit. The developer compar
 
 - The flag is called `--record-env`. It says what the tool does with the environment. A shorter `--env` could be mistaken for the option of other tools that sets a variable, as in `docker run --env CC=clang`. There is no one-letter form.
 - "All of them" in the request means that nothing is left out, shortened or made unreadable, not even variables whose names suggest a password. A list of such names would never be complete, and would give a false sense of safety. The protection is that recording happens only on request, and that only the owner can read the store.
-- "Single column" means that a run has one value with all its variables, not one row per variable. Which form this value has is decided in planning, together with the queries of FR-019 and the unaltered bytes of FR-002.
+- "Single column" means that a run has one value with all its variables, not one row per variable. Planning has chosen a JSON object, and the plain bytes for the rare environments that are not valid text ([research.md](./research.md), R3). The column is in a table of its own (R1).
 - There is no setting for a whole session. Who wants the environment in every record can use an alias. Commands that use the tool themselves would inherit a setting unnoticed, together with all secrets.
 - A record does not say whether the environment is missing because the flag was not given or because an earlier version made it. Both mean that it was not recorded.
 - Out of scope: choosing or hiding single variables, encrypting them, the environment at the end of a run, variables that a command passes on to others, and other starting conditions such as resource limits or the user.
@@ -186,7 +186,7 @@ A test passed yesterday and fails today on the same commit. The developer compar
 
 - The tool already passes the environment on unaltered. This was tried with repeated names, an entry without a name, one without an equals sign, an empty one, line breaks and invalid text, and with 5.5 MB in total.
 - On the requester's computer, Linux starts commands with an environment of up to 2 MiB, or 6 MiB if the size of the stack is not limited. A single entry can have 128 KiB. The environments of 78 running programs had a median of 1.9 KB and a maximum of 8 KB.
-- The database of the tool may use 8 MiB of memory (limits of spec 001). An environment of 6 MiB in a single value therefore needs attention during planning.
+- The database of the tool may use 8 MiB of memory (limits of spec 001). An environment of 6 MiB in a single value needs more, see [research.md](./research.md), R4.
 
 **Dependencies**
 

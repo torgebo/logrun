@@ -32,7 +32,8 @@
 ## Notes
 
 - Items marked incomplete require spec updates before `/speckit-clarify` or `/speckit-plan`
-- The single column (FR-003) and the flag come from the request. The form of the value in the column is left to planning.
+- The single column (FR-003) and the flag come from the request. The form of the value in the column was left to planning.
 - No question was needed. Three defaults were chosen without asking, see Assumptions: the name `--record-env`, no protection for variables that look like secrets, and no setting for a whole session.
 - The command line and the store are what users see of the tool, so the exact flag and the column belong in the spec. The users of this feature are developers.
 - "Checked while writing this specification" in Assumptions holds measurements behind FR-004 and SC-001. They are input to planning and prescribe no solution.
+- Changed during planning, for reasons given in [research.md](../research.md): the value is a JSON object, so FR-002 and SC-001 now speak of restoring the exact entries (R3). The column is in a table of its own instead of in the table of all runs (R1). All items were checked again.
