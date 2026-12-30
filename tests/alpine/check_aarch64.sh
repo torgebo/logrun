@@ -6,8 +6,9 @@
 #     sh tests/alpine/check_aarch64.sh
 #
 # This shows that the program builds, starts, forwards and records. It does not replace the tests on
-# a real computer, which have to pass before a release for aarch64: the emulator gives some signals
-# other numbers, and says nothing about speed.
+# a real ARM processor, which GitHub runs for every change and before every release (`tests/check`,
+# and .github/workflows/): the emulator gives some signals other numbers, and says nothing about
+# speed.
 set -eu
 
 target=aarch64-unknown-linux-musl
@@ -20,8 +21,8 @@ fail() {
 }
 
 apk add --quiet clang llvm qemu-aarch64 sqlite
-# SQLite needs the headers of the C library and of the kernel. Nothing of this gets into the program,
-# because Rust brings its own musl.
+# SQLite needs the headers of the C library and of the kernel. Nothing of this gets into the
+# program, because Rust brings its own musl.
 apk add --quiet --root "$system" --initdb --arch aarch64 --no-scripts \
     --keys-dir /usr/share/apk/keys/aarch64 --repository "$mirror" musl-dev linux-headers
 
@@ -53,8 +54,8 @@ record="$(sqlite3 "$LOGRUN_STORE_PATH" 'SELECT recording, outcome, exit_code FRO
 echo "$record"
 test "$record" = "complete|exited|7" || fail "the record differs"
 
-# The emulator may not know the rule that keeps Git from starting other programs. Then the lookup must
-# not go on without it.
+# The emulator may not know the rule that keeps Git from starting other programs. Then the lookup
+# must not go on without it.
 repository=/tmp/repository
 git init --quiet "$repository"
 cd "$repository"

@@ -1,0 +1,21 @@
+#!/bin/sh
+# Unpacks the programs of a release for the system tests, as TARGET/x86_64/logrun and
+# TARGET/aarch64/logrun:
+#
+#   release/unpack DIR TARGET
+#
+# DIR is the folder that release/build prints. The debug builds stay packed.
+set -eu
+
+if [ $# -ne 2 ]; then
+    echo "Usage: release/unpack DIR TARGET" >&2
+    exit 2
+fi
+mkdir -p "$(dirname "$2")"
+target="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
+cd "$1"
+sha256sum -c SHA256SUMS
+for platform in x86_64 aarch64; do
+    mkdir -p "$target/$platform"
+    tar -xzf logrun-*-linux-"$platform".tar.gz -C "$target/$platform" --strip-components=1
+done

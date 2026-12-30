@@ -1,8 +1,9 @@
 import re
+import runpy
 
 from runner import places, systems
 from runner.scenarios import stores
-from self_tests import RunnerTest
+from self_tests import RunnerTest, release
 
 README = places.PROJECT / "README.md"
 CONTRACT = places.PROJECT / "specs" / "001-command-capture" / "contracts" / "cli.md"
@@ -25,6 +26,37 @@ class DocumentsTest(RunnerTest):
                   for name, kernel, architectures in rows
                   for architecture in architectures.split(", ")}
         self.assertEqual(listed, {(s.name, s.kernel, s.architecture) for s in systems.read()})
+
+    def test_the_commands_for_users_are_those_of_the_contract(self):
+        """Goal: 007/FR-028: what the release workflow tries is what users do. Method: compare the
+        commands. Apart from them, only `cargo` may follow, below a heading of its own."""
+        contract = places.PROJECT / "specs/007-github-ci-releases/contracts/release.md"
+        block = re.compile(r"^```sh\n(.*?)^```$", re.MULTILINE | re.DOTALL)
+        found = block.findall(section(README.read_text(), "## Install"))
+        expected = block.findall(section(contract.read_text(), "## Commands for users"))
+        self.assertEqual(found, expected)
+        self.assertEqual(len(found), 2)
+
+    def test_the_readme_names_the_debug_builds(self):
+        """Goal: 007/US5: users find the debug build of their version. Method: put version and
+        platform into the name in the README, and compare it with the files of a release."""
+        text = section(README.read_text(), "### Faults in `logrun` itself")
+        name = re.search(r"`(logrun-\S+-debug\.tar\.gz)`", text)[1]
+        found = {name.replace("VERSION", "1.2.3").replace("ARCHITECTURE", architecture)
+                 for architecture in systems.ARCHITECTURES}
+        files = runpy.run_path(release.SCRIPTS / "shared.py")["file_names"]("1.2.3")
+        self.assertEqual(found, {name for name in files if "-debug" in name})
+        self.assertEqual(len(found), 2)
+
+    def test_the_release_workflow_tests_all_systems(self):
+        """Goal: 007/FR-008: no system is forgotten. Method: compare the lists in the workflow with
+        the systems of the runner."""
+        text = (places.PROJECT / ".github/workflows/release.yml").read_text()
+        for architecture in systems.ARCHITECTURES:
+            job = text[text.index(f"\n  system-tests-{architecture}:\n"):]
+            listed = re.search(r"\n        system:\n((?:          - \S+\n)+)", job)[1]
+            expected = [s.name for s in systems.read() if s.architecture == architecture]
+            self.assertEqual(listed.split()[1::2], expected)
 
     def test_the_statements_of_the_readme_are_found(self):
         """Goal: C22 tries every statement and mixes none up. Method: the README itself, then with

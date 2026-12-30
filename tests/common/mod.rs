@@ -17,8 +17,29 @@ use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
-/// The program under test, built with the same features as the tests.
-pub const LOGRUN: &str = env!("CARGO_BIN_EXE_logrun");
+/// The program under test. Usually Cargo has just built it, with the same features as the tests. If
+/// `LOGRUN_TEST_PROGRAM` was set while the tests were built, it is that finished file instead. A
+/// release is tested in this way with exactly the files that are published.
+pub const LOGRUN: &str = match option_env!("LOGRUN_TEST_PROGRAM") {
+    Some(program) => {
+        // The tests start it from many different folders.
+        assert!(
+            matches!(program.as_bytes(), [b'/', ..]),
+            "LOGRUN_TEST_PROGRAM must be an absolute path"
+        );
+        program
+    }
+    None => env!("CARGO_BIN_EXE_logrun"),
+};
+
+#[cfg(feature = "fault_injection")]
+const _: () = assert!(
+    option_env!("LOGRUN_TEST_PROGRAM").is_none(),
+    "a finished file cannot simulate faults: use either LOGRUN_TEST_PROGRAM or fault_injection"
+);
+
+/// Whether the tested file was finished before, and not built for these tests.
+pub const IS_FINISHED: bool = option_env!("LOGRUN_TEST_PROGRAM").is_some();
 
 /// No test may take longer than this, whatever goes wrong.
 pub const TIME_MAX: Duration = Duration::from_secs(12);

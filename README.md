@@ -19,6 +19,38 @@ installed. macOS is planned for a later release.
 
 ## Install
 
+Every [release](https://github.com/OWNER/logrun/releases) contains the finished program for Linux
+on x86_64 and on ARM (aarch64). It is a single file that needs no libraries and no administrator:
+
+```sh
+version=0.1.0
+file="logrun-$version-linux-$(uname -m).tar.gz"
+address="https://github.com/OWNER/logrun/releases/download/v$version"
+curl -fLO "$address/$file" -O "$address/SHA256SUMS" &&
+grep " $file\$" SHA256SUMS | sha256sum -c &&
+tar -xzf "$file" &&
+"${file%.tar.gz}/logrun" --version
+```
+
+The third command from the end checks that the file has arrived undamaged. After a failure, the
+commands after it do not run. At the end, there is a new folder with the program, this README and
+the licences. Copy `logrun` from there to a folder for programs, for example `~/.local/bin`.
+
+Alpine has no `curl`. There, the fourth line is
+`wget "$address/$file" "$address/SHA256SUMS" &&`.
+
+The checksum does not show who has made the file. For this, every release contains a proof that
+the file was built by this project on GitHub, from the source code of this version. To check it,
+you need [`gh`](https://cli.github.com) 2.68 or newer, but no account:
+
+```sh
+curl -fLO "$address/logrun-$version.proof.jsonl" &&
+gh attestation verify "$file" --bundle "logrun-$version.proof.jsonl" --repo OWNER/logrun \
+  --signer-workflow OWNER/logrun/.github/workflows/release.yml --source-ref "refs/tags/v$version"
+```
+
+### Build from the source
+
 You need `rustup` and a C compiler for musl:
 
 | System | Packages |
@@ -71,9 +103,14 @@ and lost connections (see [System tests](#system-tests)):
 
 Other systems should work as well, but nobody has tried them in the same way.
 
-The systems on aarch64 were emulated on an x86_64 computer, and AlmaLinux 10 there also with memory
-pages of 64 KiB. This shows whether `logrun` works correctly, but not how fast it is. Faults that
-only appear on a real ARM processor would be missed as well.
+The systems on x86_64 use the hardware support for virtual machines. Those on aarch64 are usually
+emulated on an x86_64 computer, AlmaLinux 10 also with memory pages of 64 KiB. This shows whether
+`logrun` works correctly, but not how fast it is.
+
+Before each release, all other tests therefore run with the finished files on real processors of
+both kinds: on Ubuntu 24.04 for x86_64 and ARM, and on Alpine 3.25 for x86_64. Speed and memory
+are measured there as well. The description of a release names the processors, and which systems
+were emulated.
 
 To look at records you need a SQLite client, for example `sqlite3` version 3.37 or newer.
 
@@ -113,6 +150,21 @@ logrun sh -c 'cd build && make | tee make.log'
 
 If the store cannot be used, the command still runs. You then see one line on stderr that starts
 with `logrun: warning:`.
+
+### Faults in `logrun` itself
+
+If `logrun` notices a mistake in its own logic, it stops at once with `logrun: internal error:`, the
+reason and a place in its source code. The store stays usable.
+
+To find out more, use the debug build of the same version. Every release contains it as
+`logrun-VERSION-linux-ARCHITECTURE-debug.tar.gz`, and you install it in the same way. It checks more
+of its own work, and after such a message it also lists the functions that led there. Debuggers such
+as `gdb` show functions and lines in it. It can use the same store, but it takes two to three times
+as long for its own work, so it is not meant for everyday use.
+
+Please report such a fault with the complete message, the output of `logrun --version`, the
+distribution, and what you did. Read all of it before you send it: commands, their output and the
+store may contain passwords and tokens. **Never send the store itself.**
 
 ## Look up runs
 
@@ -343,6 +395,7 @@ These three can be changed with the settings above. The following are fixed:
 | Keys passed to a program that reads them from its stderr terminal | 1 KiB at a time, after 20 ms | The rest follows. The program gets the first chance to read them from stdin. |
 | Write to a terminal that cannot be opened a second time | 256 bytes | The rest follows once the terminal is ready. |
 | Message on stderr | 1 KiB, waiting at most 1 second | It is cut, or dropped if stderr stays blocked. |
+| Functions after a fault in the tool, only in debug builds | 64 KiB, waiting at most 1 second | They are cut, or dropped if stderr stays blocked. |
 | Interrupted or briefly failing system call | 100 attempts | Treated as a failure of that call. |
 | Submodules, including those inside others | 1,000, with paths of up to 256 KiB in total | Git information: `modified` is unknown, unless a change has been found before. |
 | Changed files with a filter that are examined one by one | 100 | As above. |
@@ -398,45 +451,30 @@ These three can be changed with the settings above. The following are fixed:
 
 ## Changes
 
-The first version that can record environment variables:
-
-- It does so only for runs with the new flag `--record-env`.
-- Stores of earlier versions get the table `run_environment` on first use. No record is changed.
-- Earlier versions can use the same store, even at the same time. They do not know the flag, and
-  their records contain no environment variables. If they delete a run, its variables are deleted as
-  well.
-
-The first version that records Git information:
-
-- It looks up the state of the Git repository before each command, which takes a few milliseconds in
-  a repository and at most 100 (`LOGRUN_GIT_WAIT_MS_MAX`).
-- Stores of earlier versions get the table `run_git` on first use. No record is changed.
-- Earlier versions can use the same store, even at the same time. Their records contain no Git
-  information.
-
-The first version that contains musl instead of using glibc:
-
-- It starts on every Linux system, also on those with an older glibc and on Alpine.
-- Some system errors are worded differently, for example `I/O error` instead of `Input/output
-  error`. This affects messages and the column `start_error`. Queries should use `outcome` and
-  `exit_code`.
-- `LD_PRELOAD` and similar variables have no effect on `logrun` itself. The command still inherits
-  them.
-- If a command is killed by signal 32, 33 or 34, `logrun` ends by the same signal. Before, 32 and 33
-  made it crash.
-- Stores of earlier versions can be used as they are, even while an earlier version is running.
+[CHANGELOG.md](CHANGELOG.md) says what each version has changed, and whether it can use the stores
+of other versions.
 
 ## Develop
 
 ```sh
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test --features fault_injection
-cargo test --release --test portability
-cargo test --release --test performance -- --ignored --test-threads=1 --nocapture
+tests/check            # everything below, about 4 minutes
+tests/check tests      # only one part. Several are possible
 ```
 
-The last one takes about a minute and up to 3 GB of disk space, and needs the computer for itself.
+This runs the checks that every change has to pass. All of them run, even if one fails. At the end
+you see one line for each part, the names of the failed tests, and the versions of everything that
+took part. GitHub runs the same commands for every push to `develop` and `master` and for every pull
+request. **To repeat a failed check from GitHub**, take the command from its last step, for example
+`tests/check alpine` for `tests (x86_64, Alpine)`. The complete output of your last run is in
+`target/check/`.
+
+| Part | What it runs | Needs |
+|------|--------------|-------|
+| `style` | `cargo fmt --check`, and `cargo clippy --all-targets -- -D warnings` with and without the feature `fault_injection`. `cargo test --test style` checks the project's own rules | |
+| `tests` | `cargo test --features fault_injection` and `cargo test --release --test portability` | the programs below |
+| `alpine` | The same as `tests` in a container with Alpine. The commands are in its [Containerfile](tests/alpine/Containerfile) | `podman` |
+| `tools` | `shellcheck` for scripts, `actionlint` and `zizmor` for workflows, and the [system tests'](#system-tests) own tests | Nix |
+
 The feature `fault_injection` lets tests make system and database calls fail. It must not be part of
 a release build.
 
@@ -450,17 +488,12 @@ The tests start many programs, to check that these work through `logrun` as they
 If one is missing, the tests that need it fail with `not run: the program 'htop' is not installed`.
 They have then checked nothing.
 
-Before a release, the tests also have to pass on Alpine. A container is enough, with `podman`:
+**Speed and memory** are measured with a release build. This takes about a minute and up to 3 GB of
+disk space, and needs the computer for itself:
 
 ```sh
-podman build -t logrun-alpine tests/alpine
-podman run --rm --userns=keep-id --shm-size=4g -v "$PWD:$PWD" -w "$PWD" \
-  -e CARGO_TARGET_DIR="$PWD/target/alpine" logrun-alpine \
-  sh -c 'cargo test --features fault_injection; exit $?'
+cargo test --release --test performance -- --ignored --test-threads=1 --nocapture
 ```
-
-With `docker`, use `--user "$(id -u):$(id -g)"` instead of `--userns=keep-id`. The reasons for the
-options are in the [Containerfile](tests/alpine/Containerfile).
 
 The design is described in [specs/001-command-capture](specs/001-command-capture/plan.md), for the
 independence from glibc in [specs/003-drop-glibc](specs/003-drop-glibc/plan.md), for Git
@@ -504,3 +537,11 @@ The tests write only to `target/system-tests/` and to the store of Nix. To delet
 rm -r target/system-tests
 nix-collect-garbage
 ```
+
+## Licence
+
+You may use, change and pass on `logrun` under the [MIT licence](LICENSE-MIT) or the
+[Apache licence 2.0](LICENSE-APACHE), whichever you prefer. The program also contains components of
+others, for example SQLite and musl. Their licences are in
+[THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md), and all of them allow this. Whoever passes the
+program on has to pass their texts on with it.

@@ -4,11 +4,12 @@
 mod common;
 
 use common::{LOGRUN, Place, Repository, User, require, run, text, wait};
+use logrun::limits;
 use logrun::platform::database::Access;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::time::{Duration, Instant};
 
 const NOT_RECORDED: &str = "logrun: warning: run not recorded: ";
@@ -452,6 +453,47 @@ fn kill_after(command: &mut Command, duration: Duration, place: &Place) {
     );
 }
 
+/// Runs a command whose stderr is a pipe that nobody reads, with room for so many bytes. Returns what
+/// it wrote there. Messages may wait for a limited time, and there must not be more of them than told.
+fn run_with_full_stderr(mut command: Command, room: usize, messages: u32) -> (ExitStatus, String) {
+    let (mut reader, mut writer) = std::io::pipe().unwrap();
+    let filling = vec![b'.'; (64 << 10) - room];
+    writer.write_all(&filling).unwrap();
+    let mut child = command.stderr(writer).spawn().unwrap();
+    drop(command);
+    let limit = messages * Duration::from_millis(limits::MESSAGE_WAIT_MS_MAX);
+    let started = Instant::now();
+    let mut ended = child.try_wait().unwrap();
+    while ended.is_none() && started.elapsed() < limit + Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(10));
+        ended = child.try_wait().unwrap();
+    }
+    if ended.is_none() {
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+    let mut stderr = Vec::new();
+    reader.read_to_end(&mut stderr).unwrap();
+    let status = ended.expect("the tool waits for a reader without limit");
+    (status, text(stderr.strip_prefix(&filling[..]).unwrap()))
+}
+
+/// Goal: a warning that nobody can receive is dropped, and the command is not held up for long
+/// (001/FR-010 and its limits). Method: a store that cannot be created, and a stderr that is full or
+/// has room for one message. The output of the command and its status arrive in both cases.
+#[test]
+fn a_full_stderr_holds_nothing_up_for_long() {
+    let place = Place::new("stderr-full");
+    for room in [4 << 10, 0] {
+        let mut command = place.logrun(&["sh", "-c", "exit 7"]);
+        command.env("LOGRUN_STORE_PATH", "/proc/none/store.db");
+        let (status, stderr) = run_with_full_stderr(command, room, 1);
+        assert_eq!(status.code(), Some(7), "{room}");
+        assert_eq!(stderr.starts_with(NOT_RECORDED), room > 0, "{stderr}");
+        assert_eq!(stderr.lines().count(), usize::from(room > 0), "{stderr}");
+    }
+}
+
 /// Tests with injected faults: calls of the tool that fail at a chosen moment.
 #[cfg(feature = "fault_injection")]
 mod injected {
@@ -812,15 +854,40 @@ mod injected {
         assert_eq!(place.records().len(), 3);
     }
 
+    /// Whether the text after the first line lists the called functions, among them this one with its
+    /// file and line. A build without additional checks has only the first line.
+    fn check_called_functions(stderr: &str, function: &str) {
+        let (first, list) = stderr.split_once('\n').unwrap();
+        if !cfg!(debug_assertions) {
+            assert_eq!(list, "", "{stderr}");
+            return;
+        }
+        assert!(list.len() > 100 && list.len() <= limits::FAULT_TRACE_SIZE_BYTES_MAX, "{stderr}");
+        let mut lines = list.lines().skip_while(|line| !line.ends_with(function));
+        assert!(lines.next().is_some(), "{function} is missing: {stderr}");
+        let place = lines.next().unwrap();
+        assert!(place.contains("src/") && place.trim().starts_with("at "), "{place}");
+        if first.contains("(src/report.rs:") {
+            let line = first.rsplit_once(':').unwrap().1.trim_end_matches(')');
+            assert!(place.contains(&format!("src/report.rs:{line}:")), "{place}, not {line}");
+        }
+    }
+
     /// Goal: a broken assumption stops the tool at once with a diagnostic that names the reason and
-    /// its place in the code, and the store stays usable. Method: let an assertion with values in
-    /// its message fail in the main loop, then use the store again.
+    /// its place in the code, and the store stays usable. A debug build also shows how the tool got
+    /// there (007/FR-020). Method: let an assertion with values in its message fail in the main
+    /// loop, and one before the memory of the message can be used, then use the store again.
     #[test]
     fn a_failed_assertion_stops_the_tool() {
         let place = Place::new("assertion");
-        for (fault, reason, code_place) in [
-            ("assertion:2:1", "a test asked for this failure", "(src/report.rs:"),
-            ("allocation:2:1", "memory was allocated after startup", ""),
+        for (fault, reason, code_place, function) in [
+            (
+                "assertion:2:1",
+                "a test asked for this failure",
+                "(src/report.rs:",
+                "logrun::report::check_injected_assertion",
+            ),
+            ("allocation:2:1", "memory was allocated after startup", "", "logrun::report::stop"),
         ] {
             let mut command = place.logrun(&["sleep", "0.1"]);
             let output = run(command.env("LOGRUN_FAULT", fault));
@@ -828,11 +895,30 @@ mod injected {
             let stderr = text(&output.stderr);
             assert!(stderr.starts_with("logrun: internal error: "), "{stderr}");
             assert!(stderr.contains(reason), "{stderr}");
-            assert!(stderr.contains(code_place), "{stderr}");
-            assert_eq!(stderr.lines().count(), 1, "{stderr}");
+            assert!(stderr.lines().next().unwrap().contains(code_place), "{stderr}");
+            check_called_functions(&stderr, function);
         }
         assert_eq!(warnings(&run(&mut place.logrun(&COMMAND))), [""; 0]);
         assert_eq!(place.records().last().unwrap().recording, "complete");
+    }
+
+    /// Goal: nobody has to read the message about a fault for the tool to end (007/FR-020). Method:
+    /// pipes that nobody reads. One has room for the first line but not for the list of functions,
+    /// the other one for nothing. The end comes after the time that a message may wait.
+    #[test]
+    fn an_assertion_does_not_wait_for_a_reader() {
+        let place = Place::new("assertion-unread");
+        for room in [4 << 10, 0] {
+            let mut command = place.logrun(&["sleep", "0.1"]);
+            command.env("LOGRUN_FAULT", "assertion:2:1");
+            let (status, stderr) = run_with_full_stderr(command, room, 2);
+            assert_eq!(status.signal(), Some(libc::SIGABRT), "{room}");
+            assert_eq!(stderr.is_empty(), room == 0, "{stderr}");
+            if room > 0 {
+                assert!(stderr.starts_with("logrun: internal error: "), "{stderr}");
+                assert!(stderr.lines().next().unwrap().ends_with(')'), "{stderr}");
+            }
+        }
     }
 
     /// Goal: a repeated attempt marks the record once the store works again. Method: let the first

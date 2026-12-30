@@ -74,7 +74,8 @@ that wait. The exit status stays that of the command.
   - `logrun: cannot write to stdout: <reason>`, and the same for stderr, if output could not be
     forwarded for another reason than a closed reader
   - `logrun: internal error: <reason>` if the tool finds a fault in its own logic. It then stops
-    at once with SIGABRT, and the store stays usable.
+    at once with SIGABRT, and the store stays usable. A debug build also lists the called functions
+    below this line (007/FR-020).
 
 ## Fixed limits
 
@@ -98,6 +99,7 @@ that wait. The exit status stays that of the command.
 | Keys passed to a program that reads them from its stderr terminal | 1 KiB at a time, after 20 ms | The rest follows. The program gets the first chance to read them from stdin. |
 | Write to a terminal that cannot be opened a second time | 256 bytes | The rest follows once the terminal is ready. |
 | Message on stderr | 1 KiB, waiting at most 1 second | It is cut, or dropped if stderr stays blocked. |
+| Functions after a fault in the tool, only in debug builds | 64 KiB, waiting at most 1 second | They are cut, or dropped if stderr stays blocked. |
 | Interrupted or briefly failing system call | 100 attempts | Treated as a failure of that call. |
 | Submodules, including those inside others | 1,000, with paths of up to 256 KiB in total | Git information: `modified` is unknown, unless a change has been found before. |
 | Changed files with a filter that are examined one by one | 100 | As above. |

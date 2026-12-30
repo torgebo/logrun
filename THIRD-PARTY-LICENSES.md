@@ -25,8 +25,8 @@ program on has to pass this file on with it.
 | rustc-demangle | 0.1.28 | MIT | <https://crates.io/crates/rustc-demangle/0.1.28> |
 
 Where a component offers several licences, the one named here is used. The start code `crtbeginS.o` and
-`crtendS.o` comes from GCC 9.4.0. Its licence, GPL-3.0 with the GCC Runtime Library Exception, allows
-passing on programs that contain it under any terms.
+`crtendS.o`, on aarch64 `crtbegin.o` and `crtend.o`, comes from GCC 9.4.0. Its licence, GPL-3.0 with the
+GCC Runtime Library Exception, allows passing on programs that contain it under any terms.
 
 **When a version changes**: `cargo rustc --release --bin logrun -- --print link-args` lists what the
 linker puts into the program. Rust documents the versions of the packages in its standard library in

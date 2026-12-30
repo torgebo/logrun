@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::LOGRUN;
+use common::{IS_FINISHED, LOGRUN};
 
 /// Kinds of program headers and of entries in the dynamic section, from the ELF specification.
 const HEADER_DYNAMIC: u64 = 2;
@@ -65,4 +65,26 @@ fn the_release_program_is_small() {
     let size = std::fs::read(LOGRUN).unwrap().len();
     assert!(size > 0);
     assert!(size <= PROGRAM_SIZE_BYTES_MAX, "the program has {size} bytes");
+}
+
+/// Goal: 007/FR-021: a published file says nothing about the computer that built it. Method: search
+/// it for the folder of this project, for the folder of Cargo, and for the places where systems
+/// keep the folders of their users. The usual build for development does contain them, which shows
+/// that the search works.
+#[test]
+fn published_files_contain_no_paths_of_the_computer() {
+    let program = std::fs::read(LOGRUN).unwrap();
+    assert!(program.len() > 1_000_000, "the whole program is searched");
+    let is_for_development = cfg!(debug_assertions) && !IS_FINISHED;
+    let project = env!("CARGO_MANIFEST_DIR");
+    let found = |folder: &str| {
+        assert!(folder.len() > 4, "{folder} would be found by chance");
+        program.windows(folder.len()).any(|bytes| bytes == folder.as_bytes())
+    };
+    assert_eq!(found(project), is_for_development, "the folder of the project");
+    if !is_for_development {
+        for folder in ["/home/", "/root/", "/Users/", "/nix/store/", ".cargo/registry"] {
+            assert!(!found(folder), "the file contains a path with {folder}");
+        }
+    }
 }

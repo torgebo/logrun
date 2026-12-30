@@ -1,0 +1,399 @@
+#!/bin/sh
+# Runs the checks for a change, on a developer's computer and on GitHub alike. See "Develop" in the
+# README, and specs/007-github-ci-releases/contracts/checks.md.
+set -eu
+
+help() {
+    cat <<'END'
+Usage: tests/check [part...]
+
+Without a part, the first four run. A failure does not stop the parts after it.
+
+  style      Formatting, compiler and Clippy warnings, and the rules for the code
+  tests      All tests that need no virtual machine, on this computer
+  alpine     The same in a container with Alpine. Needs podman
+  tools      The scripts, the workflows, and the system tests' own tests. Needs Nix
+
+The files of a release are tested only if asked for. DIR is the folder that release/build prints:
+
+  finished DIR          All tests with the program and the debug build for this computer
+  finished-alpine DIR   The same in a container with Alpine
+  speed DIR             Speed and memory of the program. Needs the computer for itself
+
+  --help     Show this list
+
+Exit status: 0 all passed, 1 a check failed or could not run, 2 wrong usage.
+END
+}
+
+# No command may take longer. The slowest one takes a few minutes.
+command_s_max=1800
+# Why a test may be left out: another command of these checks or of a release runs it.
+approved="measures a release build|only for release builds"
+# What the tests start, and what builds the program. Their versions are in every result.
+programs="rustc gcc bash git htop less man nano perl python3 ps script vim"
+# The kernel describes the processor here. Unlike `uname` and /proc/cpuinfo, no emulator of single
+# programs replaces it. The tests of this script do.
+processor_kind_file="${CHECK_PROCESSOR_KIND:-/sys/devices/system/cpu/modalias}"
+
+# Shows a command, runs it once, and keeps its status and its output for the summary.
+run() {
+    echo "+ $*"
+    printf '%s\n' 1 >"$results/status"
+    {
+        status=0
+        timeout --foreground "$command_s_max" "$@" </dev/null 2>&1 || status=$?
+        echo "$status" >"$results/status"
+    } | tee "$results/output"
+    cat "$results/output" >>"$results/$part.log"
+    note_results "$(cat "$results/status")" "$*"
+}
+
+# Notes what the output of a command says: the number of tests, those that failed or were left out,
+# and, if no test explains a failure, the command with its first errors.
+note_results() {
+    awk -v part="$part" -v approved="^($approved)$" -v status="$1" -v command="$2" '
+        function fail(text) { print "failed", part ": " text; failures++ }
+        function end_program() {
+            if (check != "") fail(file ": " check)
+            else if (file != "") fail(file ": ended without a result")
+            file = check = ""
+        }
+        function leave_out(reason) {
+            if (reason ~ approved) print "left_out", part ": " reason
+            else fail("1 left out without approval: " (reason == "" ? "no reason" : reason))
+        }
+        / *Running / {
+            end_program()
+            file = $0; sub(/.*Running (unittests )?/, "", file); sub(/ \(.*/, "", file)
+        }
+        /^test .* \.\.\. ignored/ { sub(/^test .* \.\.\. ignored(, )?/, ""); leave_out($0) }
+        /^failures:$/ { is_list = 1; next }
+        is_list && /^    [A-Za-z0-9_:]+$/ { fail(file ": " $1); next }
+        { is_list = 0 }
+        # With `--nocapture`, the tests of the speed print what they have measured.
+        /^(test result: |failures:)/ { is_measuring = 0 }
+        is_measuring {
+            value = $0; sub(/^test [a-z0-9_]+ \.\.\. /, "", value)
+            if (value != "" && value != "ok" && value != "FAILED") print "value", value
+        }
+        /^running [0-9]+ tests?$/ { is_measuring = command ~ /--nocapture$/ }
+        /^check .* \.\.\. / { check = $0 ~ / ok$/ ? "" : $2 }
+        /^test result: / { print "count", $4, $6, $8; file = "" }
+        /^(FAIL|ERROR): / { fail("self-test " $2) }
+        /^Ran [0-9]+ tests? in / {
+            print "count", $2 - failures + counted, failures - counted, 0
+            counted = failures
+        }
+        /^all [0-9]+ checks passed$/ { print "count", $2, 0, 0; file = "" }
+        /^(error|warning\[|Diff in |In .* line [0-9]+:$)/ && errors < 10 { error[errors++] = $0 }
+        /^not run: the program / && !reason[$0]++ { reasons = reasons "error   " $0 "\n" }
+        /[^ ]/ { last = $0 }
+        END {
+            end_program()
+            printf "%s", reasons
+            if (status == 124) fail(command ": took too long")
+            if (status == 0 || failures > 0) exit
+            fail(command ": status " status)
+            if (!errors) error[errors++] = last
+            for (i = 0; i < errors; i++) print "error   " error[i]
+        }' "$results/output" >>"$results/facts"
+}
+
+# Notes that a program is missing. What needs it has then checked nothing.
+is_there() {
+    if command -v "$1" >/dev/null; then
+        return 0
+    fi
+    echo "failed $part: not run: the program '$1' is not installed" | tee -a "$results/facts"
+    return 1
+}
+
+check_style() {
+    is_there cargo || return 0
+    run cargo fmt --check
+    run cargo clippy --locked --all-targets -- -D warnings
+    run cargo clippy --locked --all-targets --features fault_injection -- -D warnings
+    run cargo test --locked --test style
+}
+
+processor_kind() {
+    sed -n 's/^cpu:type:\([a-z0-9_]*\).*/\1/p' "$processor_kind_file" 2>/dev/null
+}
+
+# An emulator gives some signals other numbers, and says nothing about speed (FR-006).
+is_imitated() {
+    kind="$(processor_kind)"
+    case "$kind:$(uname -m)" in
+        :* | x86:x86_64 | aarch64:aarch64) return 1 ;;
+    esac
+    echo "failed $part: this computer has a processor of the kind $kind, and only imitates one for\
+ $(uname -m)" >>"$results/facts"
+}
+
+check_tests() {
+    is_imitated && return
+    is_there cargo || return 0
+    run cargo test --locked --no-fail-fast --features fault_injection
+    run cargo test --locked --release --test portability
+    # A build without additional checks reports a fault in the tool in another way (007/FR-020).
+    run cargo test --locked --release --features fault_injection --test storage_faults assertion
+}
+
+has_passed() {
+    [ "$(cat "$results/status")" -eq 0 ]
+}
+
+# The reasons for the options are in the Containerfile.
+in_alpine() {
+    run podman build -t logrun-alpine tests/alpine
+    if has_passed; then
+        mkdir -p "$results/alpine"
+        run podman run --rm --userns=keep-id --shm-size=4g -v "$PWD:$PWD" -w "$PWD" \
+            ${folder:+-v "$folder:$folder:ro"} -e CARGO_TARGET_DIR="$PWD/target/alpine" \
+            -e CHECK_RESULTS="$results/alpine" logrun-alpine sh -c "$1; exit \$?"
+    fi
+}
+
+check_alpine() {
+    is_there podman || return 0
+    in_alpine "tests/check tests"
+}
+
+# Unpacks the file of one kind for this computer, if it is the one in SHA256SUMS, and notes both
+# checksums. The variable `program` is then the program in it, and empty otherwise.
+unpack() {
+    program=
+    kind="linux-$(uname -m)$1.tar.gz"
+    file="$(find "$folder" -name "logrun-*-$kind" | head -n 1)"
+    if [ -z "$file" ]; then
+        echo "failed $part: there is no logrun-*-$kind" >>"$results/facts"
+        return
+    fi
+    name="${file##*/}"
+    if ! (cd "$folder" && grep " $name\$" SHA256SUMS | sha256sum -c); then
+        echo "failed $part: $name does not fit SHA256SUMS" >>"$results/facts"
+        return
+    fi
+    mkdir -p "$results/finished"
+    tar -xzf "$file" -C "$results/finished"
+    program="$results/finished/${name%.tar.gz}/logrun"
+    for path in "$file" "$program"; do
+        case "$path" in *.tar.gz) kind="file" ;; *) kind="program" ;; esac
+        echo "$kind: $(sha256sum "$path" | cut -d ' ' -f 1)  $name" >>"$results/tested"
+    done
+}
+
+# Runs tests with the unpacked program. Only the tests are compiled, so optimizing them across
+# files would cost minutes and change nothing.
+run_finished() {
+    run env LOGRUN_TEST_PROGRAM="$program" \
+        CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}/finished" \
+        CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
+        cargo test --locked "$@"
+}
+
+check_finished() {
+    is_imitated && return
+    is_there cargo || return 0
+    unpack ""
+    if [ -n "$program" ]; then
+        run_finished --no-fail-fast --release
+    fi
+    # A debug build has additional checks. The tests expect them if they are built in the same way.
+    unpack -debug
+    if [ -n "$program" ]; then
+        run_finished --no-fail-fast
+    fi
+}
+
+check_speed() {
+    is_imitated && return
+    is_there cargo || return 0
+    unpack ""
+    if [ -n "$program" ]; then
+        run_finished --release --test performance -- --ignored --test-threads=1 --nocapture
+    fi
+}
+
+check_tools() {
+    is_there git || return 0
+    if ! tools="$(tests/system/provide check_tools)"; then
+        echo "failed $part: the tools could not be provided by Nix" >>"$results/facts"
+        return
+    fi
+    tools="${tools#"$PWD"/}"
+    git ls-files --cached --others --exclude-standard | while read -r file; do
+        if [ "$(head -n 1 "$file" 2>/dev/null | tr -d '\0')" = '#!/bin/sh' ]; then
+            echo "$file"
+        fi
+    done >"$results/scripts"
+    # shellcheck disable=SC2046 # No script of the project has a space in its name.
+    run "$tools/bin/shellcheck" $(cat "$results/scripts")
+    run "$tools/bin/actionlint"
+    run "$tools/bin/zizmor" --offline --no-progress .github/workflows
+    run tests/system/run --self-test
+}
+
+# The first line that a program prints about its version.
+version() {
+    if ! command -v "$1" >/dev/null; then
+        echo "not installed"
+        return
+    fi
+    timeout 10 "$1" --version </dev/null 2>&1 | grep . | head -n 1 | sed 's/^ *//' | cut -c 1-80
+}
+
+system_name() {
+    sed -n 's/^PRETTY_NAME="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' /etc/os-release | grep . || echo unknown
+}
+
+processor() {
+    lscpu 2>/dev/null | sed -n 's/^Model name: *//p' | grep . -m 1 || echo unknown
+}
+
+describe_system() {
+    echo "System: $(system_name), Linux $(uname -r), $(uname -m)"
+    echo "Processor: $(processor), $(nproc) at once"
+    if [ -z "$(processor_kind)" ]; then
+        echo "  (the kernel does not say whether it is imitated)"
+    fi
+    for program in $programs; do
+        echo "  $program: $(version "$program")"
+    done
+}
+
+# What `release/publish` needs to know about a part.
+write_result() {
+    echo "part: $part"
+    echo "system: $(system_name)"
+    echo "architecture: $(uname -m)"
+    echo "processor: $(processor)"
+    echo "status: $result"
+    cat "$results/tested"
+}
+
+# Runs one part and writes its line for the summary.
+check_part() {
+    part="$1"
+    echo "== $part"
+    started_s="$(date +%s)"
+    : >"$results/$part.log"
+    : >"$results/facts"
+    : >"$results/tested"
+    case "$part" in
+        style) check_style ;;
+        tests) check_tests ;;
+        alpine) check_alpine ;;
+        tools) check_tools ;;
+        finished) check_finished ;;
+        finished-alpine) in_alpine "tests/check finished '$folder'" ;;
+        speed) check_speed ;;
+    esac
+    result=passed
+    if grep -q '^failed ' "$results/facts"; then
+        result=FAILED
+        has_failed=1
+    fi
+    awk '$1 == "count" { passed += $2; failed += $3; left_out += $4 }
+        END {
+            if (passed + failed + left_out == 0) exit
+            printf "%d passed, %d failed, %d left out\n", passed, failed, left_out
+        }' "$results/facts" >"$results/counts"
+    printf '%-10s %s %6d s   %s\n' "$part" "$result" "$(($(date +%s) - started_s))" \
+        "$(cat "$results/counts")" | sed 's/ *$//' >>"$results/lines"
+    sed -n 's/^failed /  /p; s/^error /  /p' "$results/facts" >>"$results/failed"
+    sed -n 's/^value /  /p' "$results/facts" >>"$results/measured"
+    sed 's/^/  /' "$results/tested" >>"$results/checksums"
+    if [ -s "$results/tested" ]; then
+        write_result >"$results/result.txt"
+    fi
+    sed -n 's/^left_out //p' "$results/facts" | sort | uniq -c |
+        sed 's/^ *\([0-9]*\) \([^:]*\): \(.*\)/  \2: \1 left out: \3/' >>"$results/left_out"
+}
+
+show_summary() {
+    describe_system | tee "$results/system"
+    if grep -q 'alpine' "$results/lines" && [ -s "$results/alpine/system" ]; then
+        printf '\nAlpine:\n'
+        cat "$results/alpine/system"
+    fi
+    echo
+    cat "$results/lines"
+    if [ -s "$results/checksums" ]; then
+        printf '\nTested files, and the programs in them:\n'
+        cat "$results/checksums"
+    fi
+    if [ -s "$results/measured" ]; then
+        printf '\nMeasured:\n'
+        cat "$results/measured"
+    fi
+    if [ -s "$results/left_out" ]; then
+        printf '\nLeft out, because other checks run them:\n'
+        cat "$results/left_out"
+    fi
+    if [ -s "$results/failed" ]; then
+        printf '\nFailed:\n'
+        cat "$results/failed"
+        printf '\nThe complete output is in %s/\n' "${results#"$PWD"/}"
+    fi
+}
+
+# Looks at all words before anything runs, so that a mistake costs no time.
+check_usage() {
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            style | tests | alpine | tools) ;;
+            finished | finished-alpine | speed)
+                if [ $# -lt 2 ]; then
+                    echo "$1 needs the folder with the files of a release" >&2
+                    exit 2
+                fi
+                shift
+                ;;
+            --help) help; exit 0 ;;
+            *) echo "Unknown part: $1" >&2; help >&2; exit 2 ;;
+        esac
+        shift
+    done
+}
+
+if [ $# -eq 0 ]; then
+    set -- style tests alpine tools
+fi
+check_usage "$@"
+started_in="$PWD"
+cd "$(dirname "$0")/.."
+results="${CHECK_RESULTS:-$PWD/target/check}"
+mkdir -p "$results"
+for name in lines failed left_out measured checksums; do
+    : >"$results/$name"
+done
+rm -f "$results/result.txt" "$results/alpine/system" "$results/alpine/result.txt"
+rm -rf "$results/finished"
+# The program that Cargo builds is tested, and for this computer, whatever the settings say.
+unset LOGRUN_TEST_PROGRAM
+CARGO_BUILD_TARGET="$(uname -m)-unknown-linux-musl"
+export CARGO_BUILD_TARGET
+
+has_failed=0
+while [ $# -gt 0 ]; do
+    folder=
+    case "$1" in
+        finished | finished-alpine | speed)
+            case "$2" in
+                /*) folder="$2" ;;
+                *) folder="$started_in/$2" ;;
+            esac
+            ;;
+    esac
+    check_part "$1"
+    shift ${folder:+2}
+done
+show_summary >"$results/summary"
+echo
+cat "$results/summary"
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    { echo '```text'; cat "$results/summary"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+fi
+exit "$has_failed"

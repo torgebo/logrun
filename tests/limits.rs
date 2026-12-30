@@ -497,20 +497,31 @@ fn waiting_for_background_output_has_a_limit() {
 }
 
 /// Goal: a background process that never stops writing cannot keep the tool from ending. Method:
-/// leave one behind, end the wait for it after 100 ms, and see that the output ends soon.
+/// leave one behind, end the wait for it after 100 ms, and see that the output ends soon. One
+/// process writes as much as it can, which can be more than a record keeps: its middle is then
+/// missing. The other one writes two bytes at a time, so its record has to be complete.
 #[test]
 fn endless_background_output_is_cut_off() {
-    let place = Place::new("endless");
-    let mut command = place.logrun(&["sh", "-c", "yes & echo first"]);
-    let start = Instant::now();
-    let output = run(command.env("LOGRUN_OUTPUT_WAIT_MS_MAX", "100"));
-    assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
-    assert_eq!(output.status.code(), Some(0));
-    assert_eq!(output.stderr, b"");
-    let record = place.record();
-    record.assert_exited(0);
-    let recorded = place.number("SELECT stdout_size_bytes FROM runs");
-    assert_eq!(recorded, i64::try_from(output.stdout.len()).unwrap());
+    for (name, script) in [
+        ("endless-much", "yes & echo first"),
+        ("endless-little", "while echo y; do :; done & echo first"),
+    ] {
+        let place = Place::in_memory(name);
+        let mut command = place.logrun(&["sh", "-c", script]);
+        let start = Instant::now();
+        let output = run(command.env("LOGRUN_OUTPUT_WAIT_MS_MAX", "100"));
+        assert!(start.elapsed() < Duration::from_secs(5), "{name}: {:?}", start.elapsed());
+        assert_eq!(output.status.code(), Some(0), "{name}");
+        assert_eq!(output.stderr, b"", "{name}");
+        let record = place.record();
+        assert_eq!(record.outcome, Field::Text("exited".to_owned()), "{name}");
+        assert_eq!(record.sizes[0], i64::try_from(output.stdout.len()).unwrap(), "{name}");
+        let is_whole = record.gaps[0] == 0;
+        assert_eq!(record.recording, if is_whole { "complete" } else { "cut" }, "{name}");
+        let kept = i64::try_from(place.output(record.run_id, 1).len()).unwrap();
+        assert_eq!(kept + record.gaps[0], record.sizes[0], "{name}");
+        assert!(is_whole || name == "endless-much", "{name}: {} bytes", record.sizes[0]);
+    }
 }
 
 /// Goal: 006/FR-020, SC-005: the tool needs less than 64 MiB with the largest environments as well,
@@ -562,6 +573,17 @@ fn section<'a>(document: &'a str, heading: &str) -> &'a str {
     &rest[..rest.find("\n#").unwrap_or(rest.len())]
 }
 
+/// A number as the documents show it, with a comma after each group of three digits.
+fn count(number: u64) -> String {
+    match number {
+        1_000_000.. => {
+            format!("{},{:03},{:03}", number / 1_000_000, number / 1000 % 1000, number % 1000)
+        }
+        1000.. => format!("{},{:03}", number / 1000, number % 1000),
+        _ => number.to_string(),
+    }
+}
+
 /// Goal: users find the limits that the code has, in both documents. Method: compare the tables of
 /// the README and the contract, and look for the value of each constant in the row that is about it.
 #[test]
@@ -581,13 +603,6 @@ fn limits_are_documented_as_they_are() {
     let mib = |bytes: u64| format!("{} MiB", bytes / limits::MEBIBYTE);
     let kib = |bytes: u64| format!("{} KiB", bytes / limits::KIBIBYTE);
     let milliseconds = |duration: u64| format!("{duration} ms");
-    let count = |number: u64| match number {
-        1_000_000.. => {
-            format!("{},{:03},{:03}", number / 1_000_000, number / 1000 % 1000, number % 1000)
-        }
-        1000.. => format!("{},{:03}", number / 1000, number % 1000),
-        _ => number.to_string(),
-    };
     let share = format!("1/{}", limits::STORE_SIZE_SHARE_SPARE);
     let expected = [
         ("Data waiting", mib(limits::QUEUE_SIZE_BYTES)),
@@ -622,6 +637,7 @@ fn limits_are_documented_as_they_are() {
         ("Write to a terminal", format!("{} bytes", limits::TERMINAL_WRITE_SIZE_BYTES_MAX)),
         ("Message on stderr", kib(limits::size(limits::MESSAGE_SIZE_BYTES_MAX))),
         ("Message on stderr", format!("{} second", limits::MESSAGE_WAIT_MS_MAX / 1000)),
+        ("Functions after a fault", kib(limits::size(limits::FAULT_TRACE_SIZE_BYTES_MAX))),
         ("Interrupted or", format!("{} attempts", limits::INTERRUPTIONS_MAX)),
         ("Submodules", count(limits::SUBMODULES_MAX)),
         ("Submodules", kib(limits::SUBMODULE_PATHS_SIZE_BYTES_MAX)),

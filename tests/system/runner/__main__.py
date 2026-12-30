@@ -1,6 +1,7 @@
 """The system tests. Started by `tests/system/run`, which describes the options."""
 
 import argparse
+import concurrent.futures
 import dataclasses
 import functools
 import hashlib
@@ -10,7 +11,6 @@ import shutil
 import subprocess
 import sys
 import time
-import unittest
 
 from runner import compare, coverage, downloads, exclusions, limits, places, pool, prepare
 from runner import packages, results, running, scenarios, systems, worker
@@ -29,8 +29,7 @@ def parse(arguments):
     parser.add_argument("--scenario", action="append", default=[])
     parser.add_argument("--arch", choices=systems.ARCHITECTURES, default=os.uname().machine)
     parser.add_argument("--program", type=pathlib.Path)
-    # Given by `tests/system/run`, if the systems are emulated: the program for this computer.
-    parser.add_argument("--native-program", type=pathlib.Path)
+    parser.add_argument("--other-program", type=pathlib.Path)
     parser.add_argument("--jobs", type=int)
     for name in ("--open", "--prepare", "--list", "--self-test", "--coverage"):
         parser.add_argument(name, action="store_true")
@@ -67,12 +66,24 @@ def main(arguments):
         session.close()
 
 
-def self_test():
-    loader = unittest.TestLoader()
-    folder = places.SYSTEM_TESTS
-    tests = loader.discover(str(folder / "self_tests"), top_level_dir=str(folder))
-    outcome = unittest.TextTestRunner().run(tests)
-    return PASSED if outcome.wasSuccessful() and outcome.testsRun > 0 else FAILED
+def self_test(folder=places.SYSTEM_TESTS):
+    """Runs each file of tests in a process of its own, the largest one first. Half of the
+    processors stay free, because some tests have time limits."""
+    files = sorted((folder / "self_tests").glob("test_*.py"), key=lambda file: -file.stat().st_size)
+
+    def run(file):
+        words = [sys.executable, "-B", "-m", "unittest", f"self_tests.{file.stem}"]
+        paths = os.pathsep.join([str(folder), str(places.SYSTEM_TESTS)])
+        return subprocess.run(words, env={**os.environ, "PYTHONPATH": paths}, text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              timeout=limits.SELF_TESTS_S_MAX)
+
+    with concurrent.futures.ThreadPoolExecutor(max(1, pool.processors() // 2)) as executor:
+        outcomes = list(executor.map(run, files))
+    for file, outcome in zip(files, outcomes):
+        say(f"{file.name}\n{outcome.stdout}")
+    has_failed = any(outcome.returncode != 0 for outcome in outcomes)
+    return PASSED if files and not has_failed else FAILED
 
 
 def select(everything, chosen, names):
@@ -138,9 +149,11 @@ class Session:
     def close(self):
         self._folder_in_use.close()
 
-    def limit(self, name):
-        kind = f"{name}_EMULATED_S_MAX" if self.is_emulated else f"{name}_S_MAX"
-        return getattr(limits, kind)
+    @staticmethod
+    def limit(name, *needed):
+        """A limit from `limits.py`, or the longer one if one of the systems is emulated."""
+        is_emulated = any(system.architecture != os.uname().machine for system in needed)
+        return getattr(limits, f"{name}_EMULATED_S_MAX" if is_emulated else f"{name}_S_MAX")
 
     @staticmethod
     def _origins(pairs):
@@ -172,7 +185,8 @@ class Session:
             if found is None:
                 argument = (system, image, self.accounts)
                 folder = self.running / f"prepare-{system.full_name}"
-                task = pool.Task(_prepare, argument, folder, self.limit("PREPARATION"))
+                limit_s = self.limit("PREPARATION", system)
+                task = pool.Task(_prepare, argument, folder, limit_s)
                 tasks.append(task)
         pool.run(tasks, self.slots, self._finish_preparation)
 
@@ -254,7 +268,8 @@ class Session:
                 continue
             argument = (system, image, group, files, self.accounts)
             folder = self.running / f"prepare-{system.full_name}-{group}"
-            tasks.append(pool.Task(_add_programs, argument, folder, self.limit("PREPARATION")))
+            limit_s = self.limit("PREPARATION", system)
+            tasks.append(pool.Task(_add_programs, argument, folder, limit_s))
         pool.run(tasks, self.slots, self._finish_programs)
 
     def _finish_programs(self, task, child, is_late):
@@ -324,16 +339,18 @@ class Session:
             if job.image is None:
                 self._add(worker.empty_result(job, results.NOT_RUN, self._problem(system)))
                 continue
-            if origin := self._origins([(entry, system)]):
-                if self._images.get(origin[0]) is None:
-                    reason = f"{origin[0].full_name}, which it needs as well, is not prepared"
+            origins = self._origins([(entry, system)])
+            if origins:
+                (origin,) = origins
+                other = self._program_for(origin)
+                if self._images.get(origin) is None or other is None:
+                    what = "is not prepared" if other else "needs --other-program"
+                    reason = f"{origin.full_name}, which it needs as well, {what}"
                     self._add(worker.empty_result(job, results.NOT_RUN, reason))
                     continue
-                native = self.options.native_program
-                other = examine(native) if native else program
-                job = dataclasses.replace(job, origin=(origin[0], self._images[origin[0]], other))
+                job = dataclasses.replace(job, origin=(origin, self._images[origin], other))
             folder = self.running / f"{entry.identifier}-{system.full_name}"
-            limit_s = self.limit("SCENARIO")
+            limit_s = self.limit("SCENARIO", system, *origins)
             tasks.append(pool.Task(self._run_job, job, folder, limit_s, entry.machines))
         quiet = [task for task in tasks if task.argument.scenario.needs_quiet]
         try:
@@ -346,6 +363,13 @@ class Session:
             self._finish()
             raise
         return self._finish()
+
+    def _program_for(self, origin):
+        """The program for the second system of a scenario, or None if it is missing."""
+        if origin.architecture == self.options.arch:
+            return self.program
+        path = self.options.other_program
+        return examine(path) if path else None
 
     def open(self, pair):
         """Starts one system and gives the developer a command line in it (FR-006)."""

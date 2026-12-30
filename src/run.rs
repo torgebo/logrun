@@ -90,7 +90,7 @@ pub fn main(arguments: &'static [&'static CStr]) -> ! {
 /// Prints a text that the user asked for and ends the tool.
 fn print(text: &str) -> ! {
     assert!(text.ends_with('\n'));
-    let is_written = report::write_all(1, text.as_bytes());
+    let is_written = report::write_to_stdout(text.as_bytes());
     assert!(!text.is_empty());
     exit(if is_written { 0 } else { STATUS_MISTAKE })
 }

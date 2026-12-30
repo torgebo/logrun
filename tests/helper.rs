@@ -16,6 +16,7 @@ use logrun::platform::helper::{
 };
 use logrun::report::stop_on_failed_assertions;
 use std::ffi::{CStr, CString};
+use std::io::Write as _;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::Command;
@@ -56,8 +57,11 @@ fn main() {
     let mut count = 0;
     for (name, check) in CHECKS {
         if words.iter().all(|word| name.contains(word.as_str())) {
+            // If the check fails, its name is the last one without a result.
+            print!("check {name} ... ");
+            std::io::stdout().flush().unwrap();
             check();
-            println!("check {name} ... ok");
+            println!("ok");
             count += 1;
         }
     }

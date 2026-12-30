@@ -91,6 +91,37 @@ class MainTest(RunnerTest):
         self.assertIn("still running after 0.5 s", found["C01"].reason)
         self.assertFalse(self.is_running(int((self.folder / "child").read_text())))
 
+    def test_a_second_system_of_another_architecture(self):
+        """Goal: C23 works on both kinds of computers. There, a system on ARM and one on x86_64
+        exchange a store, and one of them is emulated, whichever computer it is. Method: look at
+        the job and its time limit, with and without the program for x86_64."""
+        here = next(s for s in systems.read() if s.architecture == "aarch64")
+        there = systems.read()[0]
+        entry = example("C23", machines=2, origin=lambda _: there.full_name)
+        path = self.folder / "program"
+        path.touch()  # For another architecture, a program cannot say its version.
+        for computer in systems.ARCHITECTURES:
+            for other in ([], ["--other-program", str(path)]):
+                kind = os.uname_result(("Linux", "x", "1", "1", computer))
+                with unittest.mock.patch.object(os, "uname", return_value=kind), \
+                        unittest.mock.patch.object(pool, "run") as run, \
+                        contextlib.redirect_stdout(self.output):
+                    session = self.session(job_passes, "--arch", "aarch64", *other)
+                    image = prepare.Prepared(None, {"kernel": "1", "python": ""})
+                    session._images = {here: image, there: image}
+                    program = dataclasses.replace(PROGRAM, version="a")
+                    session.run_scenarios([(entry, here)], program)
+                    session.close()
+                tasks = [task for call in run.call_args_list for task in call.args[0]]
+                if not other:
+                    self.assertEqual(tasks, [])
+                    self.assertEqual(session.results[0].status, "not run")
+                    self.assertIn("--other-program", session.results[0].reason)
+                    continue
+                self.assertEqual(tasks[0].limit_s, limits.SCENARIO_EMULATED_S_MAX)
+                self.assertEqual(tasks[0].argument.program.version, "a")
+                self.assertNotEqual(tasks[0].argument.origin[2].version, "a")
+
     def test_ctrl_c_ends_everything(self):
         """Goal: Ctrl-C leaves nothing behind (SC-008) and is not a success. Method: send SIGINT
         while one job runs and one waits."""
@@ -121,6 +152,25 @@ class MainTest(RunnerTest):
         other = example("C24", does_not_concern=lambda _: "other architecture")
         with self.assertRaises(main.WrongUsage):
             main.select([other], [self.system], [])
+
+    def test_the_self_test_notices_failures(self):
+        """Goal: a failure in any file of tests is a failure of all. Method: a folder with two
+        files of tests, of which one fails, then only the other one, then none."""
+        tests = self.folder / "self_tests"
+        tests.mkdir()
+        (tests / "__init__.py").touch()
+        for name, value in (("good", 1), ("bad", 2)):
+            (tests / f"test_{name}.py").write_text(
+                f"import unittest\n\n\nclass T(unittest.TestCase):\n"
+                f"    def test_{name}(self):\n        self.assertEqual({value}, 1)\n")
+        with contextlib.redirect_stdout(self.output):
+            self.assertEqual(main.self_test(self.folder), main.FAILED)
+            self.assertIn("FAIL: test_bad", self.output.getvalue())
+            self.assertEqual(self.output.getvalue().count("Ran 1 test in"), 2)
+            (tests / "test_bad.py").unlink()
+            self.assertEqual(main.self_test(self.folder), main.PASSED)
+            (tests / "test_good.py").unlink()
+            self.assertEqual(main.self_test(self.folder), main.FAILED)
 
     def test_wrong_usage_gives_2(self):
         """Goal: a mistake in the options starts nothing. Method: four mistakes."""

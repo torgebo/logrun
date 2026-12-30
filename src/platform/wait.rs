@@ -4,7 +4,7 @@ use super::fault::Call;
 use super::{SystemError, fault};
 use crate::limits;
 use std::os::fd::RawFd;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Signals, storage, two sources, two sinks, and the keyboard with its destination.
 const DESCRIPTORS_MAX: usize = 8;
@@ -137,10 +137,35 @@ pub fn readiness_within(
     Ok(set.readiness(slot))
 }
 
+/// Waits until a descriptor takes data, but not longer than until a certain time. The answer is
+/// "no" for one that is not open.
+#[must_use]
+pub fn is_writable_until(descriptor: RawFd, end: Instant) -> bool {
+    assert!(descriptor >= 0);
+    // Signals interrupt the wait, and then nothing is ready.
+    for _ in 0..limits::INTERRUPTIONS_MAX {
+        let rest = end.saturating_duration_since(Instant::now());
+        let mut set = WaitSet::empty();
+        let slot = set.add(descriptor, Interest::Write);
+        if set.wait(Some(rest)).is_err() {
+            continue;
+        }
+        let events = set.entries[slot.0].revents;
+        assert_eq!(set.count, 1);
+        if events != 0 {
+            return events & libc::POLLOUT != 0;
+        }
+        if rest.is_zero() {
+            break;
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::platform::descriptors::{pipe, write};
+    use crate::platform::descriptors::{pipe, read, write};
 
     /// Goal: the set tells readable, writable and closed apart. Method: take a pipe through these
     /// states and ask about both ends.
@@ -161,6 +186,33 @@ mod tests {
         assert!(
             readiness_within(writer.number(), Interest::Closing, Duration::ZERO).unwrap().closed
         );
+    }
+
+    /// Goal: a wait for room ends when there is some, at the latest after its time, and at once if
+    /// there never will be any. Method: a full pipe, the same with a reader that starts later, one
+    /// whose reader is gone, and a number that belongs to no open file.
+    #[test]
+    fn a_wait_for_room_has_an_end() {
+        let soon = || Instant::now() + Duration::from_millis(50);
+        let late = || Instant::now() + Duration::from_secs(20);
+        let started = Instant::now();
+        let (reader, writer) = pipe().unwrap();
+        assert!(is_writable_until(writer.number(), started), "no time is needed");
+        assert_eq!(write(writer.number(), &[0; 64 << 10]), Ok(64 << 10));
+        assert!(!is_writable_until(writer.number(), soon()));
+        assert!(started.elapsed() >= Duration::from_millis(50));
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(50));
+                read(reader.number(), &mut [0; 8 << 10]).unwrap()
+            });
+            assert!(is_writable_until(writer.number(), late()));
+        });
+        assert_eq!(write(writer.number(), &[0; 8 << 10]), Ok(8 << 10));
+        drop(reader);
+        assert!(!is_writable_until(writer.number(), late()));
+        assert!(!is_writable_until(i32::MAX, late()));
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     /// Goal: waits are never shorter than asked for, and a short one never turns into none. Method:

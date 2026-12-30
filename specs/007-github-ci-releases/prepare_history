@@ -1,0 +1,157 @@
+#!/usr/bin/env -S python3 -B
+"""Creates a copy of the project that may be published, with another email address in all commits:
+
+  specs/007-github-ci-releases/prepare_history ADDRESS FOLDER
+
+FOLDER must not exist. The copy contains only `develop` and `master`. Everything in their commits
+except the address stays the same. One more commit gives files the new identifiers of the commits
+that they name. The present folder is not changed. See contracts/release.md.
+"""
+
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+PROJECT = pathlib.Path(__file__).resolve().parents[2]
+BRANCHES = ("develop", "master")
+_ADDRESS = re.compile(r"[^\s@<>]+@[^\s@<>.]+(\.[^\s@<>.]+)+")
+_IDENTIFIER = re.compile(rb"(?<![0-9A-Za-z_])[0-9a-f]{7,40}(?![0-9A-Za-z_])")
+# Everything in a commit except the addresses and the parents, whose identifiers change.
+_REST = "%T%x00%an%x00%cn%x00%at %ad%x00%ct %cd%x00%B%x00"
+_MESSAGE = "docs: name the commits by their new identifiers\n\nThe address in all commits was " \
+           "replaced before the project was\npublished, so all of them have new identifiers."
+
+
+class Problem(Exception):
+    """A reason against using the copy."""
+
+
+def git(folder, *words, **settings):
+    done = subprocess.run(["git", "-C", folder, *words], capture_output=True,
+                          env={**os.environ, **settings})
+    if done.returncode != 0:
+        raise Problem(f"`git {words[0]}` failed: {done.stderr.decode(errors='replace').strip()}")
+    return done.stdout
+
+
+def log(folder, layout):
+    """One entry for each commit, always in the same order."""
+    output = git(folder, "log", "-z", "--topo-order", "--reverse", "--date=raw",
+                 f"--format={layout}%x01", *BRANCHES, "--")
+    return [entry.removeprefix("\0") for entry in output.decode().split("\x01")[:-1]]
+
+
+def old_addresses():
+    """The one address of all commits. The script must not take the commits of others for its
+    user's."""
+    found = {address for entry in log(PROJECT, "%ae%n%ce") for address in entry.split()}
+    if len(found) != 1:
+        raise Problem("the commits contain more than one address")
+    return found
+
+
+def replace_address(folder, address):
+    """Copies both branches and rewrites them."""
+    subprocess.run(["git", "clone", "--quiet", "--no-local", "--no-tags", "--branch", BRANCHES[0],
+                    PROJECT, folder], check=True)
+    for branch in BRANCHES[1:]:
+        git(folder, "branch", "--quiet", "--no-track", branch, f"origin/{branch}")
+    change = 'GIT_AUTHOR_EMAIL="$NEW_ADDRESS" GIT_COMMITTER_EMAIL="$NEW_ADDRESS"; ' \
+             "export GIT_AUTHOR_EMAIL GIT_COMMITTER_EMAIL"
+    git(folder, "filter-branch", "--env-filter", change, "--", *BRANCHES,
+        NEW_ADDRESS=address, FILTER_BRANCH_SQUELCH_WARNING="1")
+
+
+def copy_result(changed, folder, address):
+    """Another copy, which does not contain the old commits any more."""
+    git(PROJECT, "init", "--quiet", "--initial-branch", BRANCHES[0], folder)
+    for branch in reversed(BRANCHES):
+        git(folder, "fetch", "--quiet", "--no-tags", "--update-head-ok", changed,
+            f"refs/heads/{branch}:refs/heads/{branch}")
+    git(folder, "reset", "--quiet", "--hard")
+    git(folder, "config", "user.email", address)
+
+
+def compare(folder, address):
+    """Returns the new identifier of each commit. Nothing but the address may have changed."""
+    identifiers = dict(zip(log(PROJECT, "%H"), log(folder, "%H")))
+    if log(PROJECT, _REST) != log(folder, _REST):
+        raise Problem("more than the address differs in the copy")
+    parents = [[identifiers[name] for name in entry.split()] for entry in log(PROJECT, "%P")]
+    if parents != [entry.split() for entry in log(folder, "%P")]:
+        raise Problem("the commits of the copy have another order")
+    if any(set(entry.split()) != {address} for entry in log(folder, "%ae%n%ce")):
+        raise Problem("the copy still contains another address")
+    return identifiers
+
+
+def search(folder, addresses):
+    """The old address could also be in a message, or in an old state of a file."""
+    commits = git(folder, "rev-list", "--all").decode().split()
+    for address in addresses:
+        if any(address in entry for entry in log(folder, "%B")):
+            raise Problem("the old address is also in a message of a commit")
+        for commit in commits:
+            done = subprocess.run(["git", "-C", folder, "grep", "-qF", "-e", address, commit])
+            if done.returncode != 1:
+                raise Problem(f"the old address is also in a file, for example in {commit}")
+
+
+def rename_commits(folder, identifiers):
+    """Replaces the identifiers in files, also those of which only the first digits are given."""
+    def rename(found):
+        old = found[0].decode()
+        fitting = [new for name, new in identifiers.items() if name.startswith(old)]
+        return fitting[0][:len(old)].encode() if len(fitting) == 1 else found[0]
+
+    for name in git(folder, "ls-files", "-z").decode().split("\0")[:-1]:
+        path = folder / name
+        if path.is_symlink() or not path.is_file():
+            continue
+        content = path.read_bytes()
+        changed = _IDENTIFIER.sub(rename, content)
+        if changed != content:
+            path.write_bytes(changed)
+            print(f"  new identifiers in {name}")
+    if git(folder, "status", "--porcelain"):
+        name = git(folder, "log", "-1", "--format=%an").decode().strip()
+        git(folder, "-c", f"user.name={name}", "commit", "--quiet", "--all", "-m", _MESSAGE)
+
+
+def prepare(address, folder):
+    if not _ADDRESS.fullmatch(address):
+        raise Problem(f"{address!r} is not an address")
+    if folder.exists() or folder.is_symlink():
+        raise Problem(f"{folder} exists already")
+    if git(PROJECT, "status", "--porcelain", "--untracked-files=no"):
+        raise Problem("there are changes that are not committed")
+    addresses = old_addresses()
+    with tempfile.TemporaryDirectory(prefix="prepare-", dir=folder.parent) as work:
+        changed, result = pathlib.Path(work) / "changed", pathlib.Path(work) / "result"
+        replace_address(changed, address)
+        copy_result(changed, result, address)
+        identifiers = compare(result, address)
+        search(result, addresses - {address})
+        rename_commits(result, identifiers)
+        shutil.move(result, folder)
+    print(f"{len(identifiers)} commits have the new address. The copy is in {folder}")
+
+
+def main(arguments):
+    if len(arguments) != 2:
+        print("Usage: specs/007-github-ci-releases/prepare_history ADDRESS FOLDER", file=sys.stderr)
+        return 2
+    try:
+        prepare(arguments[0], pathlib.Path(arguments[1]).absolute())
+    except (Problem, OSError, subprocess.CalledProcessError) as problem:
+        print(f"FAILED: {problem}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

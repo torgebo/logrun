@@ -1,0 +1,27 @@
+#!/bin/sh
+# Fetches or builds a part of `default.nix` and prints its folder:
+#
+#   tests/system/provide PART
+#
+# Without a part, only checks that Nix is there. Exit status 3 means that it is missing.
+set -eu
+cd "$(dirname "$0")/../.."
+
+# The tests of this script replace it.
+nix_folder="${SYSTEM_TESTS_NIX:-/nix/var/nix/profiles/default/bin}"
+roots=target/system-tests/roots
+
+# After its installation, Nix is in `PATH` only in new sessions.
+if ! command -v nix-build >/dev/null && [ -x "$nix_folder/nix-build" ]; then
+    PATH="$nix_folder:$PATH"
+fi
+if ! command -v nix-build >/dev/null; then
+    echo 'Nix was not found. See "System tests" in the README.' >&2
+    exit 3
+fi
+if [ $# -gt 0 ]; then
+    mkdir -p "$roots"
+    # The link keeps the part from being deleted by Nix.
+    nix-build tests/system/default.nix -A "$1" --out-link "$roots/$1" --log-format bar >/dev/null
+    echo "$PWD/$roots/$1"
+fi

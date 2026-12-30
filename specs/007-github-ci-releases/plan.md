@@ -126,19 +126,28 @@ Only files that are new or change:
 release/
 ├── verify                  # New: compares tag, version, change log, README and project
 ├── build                   # New: builds and packs the four files
+├── unpack                  # New: takes the programs out of the files, for the system tests
 ├── changed                 # New: whether the weekly run is needed
-└── publish                 # New: draft, comparison, publication
+├── readme_commands         # New: the commands for users, so that a job can run them
+├── publish                 # New: draft, comparison, publication
+├── evidence.py             # New: whether the results are complete and belong to the files
+├── description.py          # New: the text of the release
+└── shared.py               # New: names of the files, parts of documents, calls of `gh`
 tests/
 ├── check                   # New: one entry for all checks
 ├── style.rs                # Rules for the workflows
 ├── common/mod.rs           # Tests a finished file if LOGRUN_TEST_PROGRAM is set
 ├── limits.rs               # The test that assumed a slow program
-└── storage_faults.rs       # Functions in the message of a debug build
+├── alpine/                 # A fixed image; also runs the tests with finished files
+└── storage_faults.rs       # Functions in the message of a debug build; a stderr that nobody reads
 tests/system/
 ├── default.nix             # The compiler for both platforms; tools for the checks
-├── run                     # Disk space according to the number of machines
+├── provide                 # New: gets one part of default.nix, for `run`, `check` and `build`
+├── run                     # Disk space according to the number of machines; `--other-program`
+├── runner/                 # Time limits for emulated systems; self-tests in several processes
 └── self_tests/             # The new scripts, with prepared projects and a pretended GitHub
-src/report.rs               # Functions after a fault, only with additional checks
+src/report.rs               # Functions after a fault, only with additional checks; a full stderr
+src/platform/wait.rs        # Waiting for room in stderr, with a limit
 Cargo.toml                  # Licence, profile `debug-build`, no paths of the computer
 CHANGELOG.md                # New: takes over "Changes" from the README
 LICENSE-MIT, LICENSE-APACHE # New

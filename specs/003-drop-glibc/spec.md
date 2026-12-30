@@ -162,6 +162,6 @@ The unchanged source code of commit `2f65b53` was built on Alpine 3.25.1 and tes
 - Only the program without glibc is released and supported. The source code may still be built with glibc, but this is neither documented nor tested as a release.
 - "Any Linux system" means x86_64 and aarch64 systems whose supplier still maintains them. Other architectures are out of scope.
 - The list of supported distributions and automatic tests on complete systems belong to [Linux System Tests](../002-linux-system-tests/spec.md). This feature removes the technical obstacle behind the open question in its FR-009 and provides the program file that its FR-010 requires. It should therefore be finished first.
-- On aarch64, the tests run on a real computer before the first release for it, as the constitution requires. Until then, a successful build is enough for this feature.
+- On aarch64, the tests run on a real processor before the first release for it, as the constitution requires. Spec 007 does this on GitHub's machines, for every change (007/FR-006) and with the finished files before every release (007/FR-007). Until then, a successful build is enough for this feature.
 - Prebuilt downloads and packages for distributions are out of scope. The project is not published yet.
 - macOS stays out of scope, as in spec 001. Nothing in this feature may rule it out.

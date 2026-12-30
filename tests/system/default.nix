@@ -70,20 +70,44 @@ in
     paths = [ pkgs.qemu (static_busybox other_system) ];
   };
 
-  # What builds the program for aarch64 on another computer. Only headers come from musl and the
-  # kernel. Nothing of this gets into the program, because Rust brings its own musl.
-  aarch64_build =
+  # What builds the program for both architectures, with the same bytes on every computer. `settings`
+  # tells Cargo about it. Only headers come from musl and the kernel. Nothing of this gets into the
+  # program, because Rust brings its own musl. The other programs check and pack the result.
+  program_build =
     let
-      arm = packages_for "aarch64-linux";
       compiler = pkgs.llvmPackages.clang-unwrapped;
       version = pkgs.lib.versions.major compiler.version;
+      headers = architecture: "${(packages_for "${architecture}-linux").musl.dev}/include";
     in
-    pkgs.runCommand "aarch64-build" { } ''
-      mkdir -p $out/bin $out/system/usr
+    pkgs.runCommand "program-build" { } ''
+      mkdir -p $out/bin $out/x86_64/usr $out/aarch64/usr
       ln -s ${compiler}/bin/clang ${pkgs.llvmPackages.llvm}/bin/llvm-ar $out/bin/
+      ln -s ${pkgs.llvmPackages.llvm}/bin/llvm-readelf $out/bin/readelf
+      ln -s ${pkgs.gnutar}/bin/tar ${pkgs.gzip}/bin/gzip $out/bin/
       ln -s ${compiler.lib}/lib/clang/${version} $out/compiler
-      ln -s ${arm.musl.dev}/include $out/system/usr/include
+      ln -s ${headers "x86_64"} $out/x86_64/usr/include
+      ln -s ${headers "aarch64"} $out/aarch64/usr/include
+      for architecture in x86_64 aarch64; do
+        target=''${architecture}_unknown_linux_musl
+        upper=$(echo $target | tr a-z A-Z)
+        flags="--sysroot=$out/$architecture -resource-dir=$out/compiler"
+        # Debug information names the folders of the headers.
+        flags="$flags -ffile-prefix-map=$out=program-build"
+        cat >>$out/settings <<END
+      export CC_$target="$out/bin/clang"
+      export AR_$target="$out/bin/llvm-ar"
+      export CFLAGS_$target="$flags"
+      export CARGO_TARGET_''${upper}_LINKER=rust-lld
+      END
+      done
     '';
+
+  # What checks scripts and workflows, and talks to GitHub in the tests of the release scripts.
+  check_tools = pkgs.buildEnv {
+    name = "logrun-check-tools";
+    ignoreCollisions = true;
+    paths = [ pkgs.actionlint pkgs.gh pkgs.shellcheck pkgs.zizmor ];
+  };
 
   # The runner's own programs, without anything from the developer's computer.
   programs = pkgs.buildEnv {

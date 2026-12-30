@@ -1,0 +1,54 @@
+#!/usr/bin/env -S python3 -B
+"""Says whether the weekly run has anything to do:
+
+  release/changed
+
+Prints `is_unchanged=true` if the release workflow has already succeeded for the present commit, and
+nothing in any other case, also if GitHub does not answer. The reasons go to the error output. See
+specs/007-github-ci-releases/contracts/release.md.
+"""
+
+import json
+import os
+import sys
+
+import shared
+
+WORKFLOW = "release.yml"
+
+
+def successful_run(repository, commit):
+    """The address of a successful run for this commit, or None."""
+    address = f"repos/{repository}/actions/workflows/{WORKFLOW}/runs"
+    done = shared.github("api", f"{address}?head_sha={commit}&status=success&per_page=1")
+    if done.returncode != 0:
+        raise shared.Problem(done.stderr.strip())
+    try:
+        for run in json.loads(done.stdout)["workflow_runs"]:
+            if (run["head_sha"], run["conclusion"]) == (commit, "success"):
+                return run["html_url"]
+    except (ValueError, KeyError, TypeError) as error:
+        raise shared.Problem(f"GitHub's answer was not understood: {error!r}") from error
+    return None
+
+
+def main(arguments):
+    repository, commit = map(os.environ.get, ("GITHUB_REPOSITORY", "GITHUB_SHA"))
+    if arguments or not repository or not commit:
+        print("Usage: release/changed, only in a run on GitHub", file=sys.stderr)
+        return 2
+    try:
+        found = successful_run(repository, commit)
+    except shared.Problem as problem:
+        print(f"{problem}\nIn doubt, the tests have to run", file=sys.stderr)
+        return 0
+    if found:
+        print(f"Nothing has changed since {found}", file=sys.stderr)
+        print("is_unchanged=true")
+    else:
+        print(f"No run has succeeded for {commit}, so the tests have to run", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

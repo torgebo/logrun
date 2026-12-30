@@ -1,0 +1,78 @@
+# Tests every change. The commands are scripts of the project, so everything here also works on a
+# developer's computer. See "Develop" in the README, and
+# specs/007-github-ci-releases/contracts/checks.md.
+name: check
+
+on:
+  push:
+    branches: [develop, master]
+  pull_request:
+  # The release workflow runs the same checks.
+  workflow_call:
+
+permissions: {}
+
+# The jobs do not wait for each other, and a newer change does not cancel them.
+jobs:
+  style:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: .github/set_up packages
+      - run: tests/check style
+
+  tests-x86_64:
+    name: tests (x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: .github/set_up packages
+      - run: tests/check tests
+
+  tests-aarch64:
+    name: tests (aarch64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: .github/set_up packages
+      - run: tests/check tests
+
+  tests-alpine:
+    name: tests (x86_64, Alpine)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The container contains everything that the tests need.
+      - run: tests/check alpine
+
+  tools:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: .github/set_up nix
+      - run: tests/check tools

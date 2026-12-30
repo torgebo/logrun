@@ -15,7 +15,10 @@
 #   and nobody else would collect processes whose parent has ended. `; exit $?` keeps the shell from
 #   replacing itself with its last command.
 # - 4 GiB for /dev/shm: some tests keep their store there, and the usual 64 MiB are too small.
-FROM docker.io/library/alpine:3.25
+#
+# The checksum fixes the image, on both architectures. Its packages are those of the day on which the
+# container is built, because Alpine deletes old ones.
+FROM docker.io/library/alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 
 # First what building needs, then the programs that the tests start (see README.md).
 RUN apk add --no-cache \

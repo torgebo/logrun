@@ -5,11 +5,14 @@ use crate::limits;
 use crate::platform::allocator;
 use crate::platform::database::{DatabaseError, ErrorGroup};
 use crate::platform::descriptors::write;
-use crate::platform::wait::{Interest, readiness_within};
+use crate::platform::system::PIPE_WRITE_SIZE_BYTES_ATOMIC;
+use crate::platform::terminal::is_terminal;
+use crate::platform::wait::{Interest, is_writable_until, readiness_within};
 use crate::platform::{SystemError, fault};
 use std::fmt::{self, Write as _};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+const STDOUT: i32 = 1;
 const STDERR: i32 = 2;
 
 /// Text of a fixed size. What does not fit is cut off.
@@ -90,6 +93,12 @@ impl fmt::Display for OneLine<'_> {
 
 /// Writes one line that names the tool as its sender (FR-010).
 pub fn message(content: fmt::Arguments<'_>) {
+    // Nothing can be done if nobody reads it.
+    let _is_written = write_line(content);
+}
+
+/// Returns whether the whole line was written.
+fn write_line(content: fmt::Arguments<'_>) -> bool {
     let mut line =
         Text::<{ limits::MESSAGE_SIZE_BYTES_MAX }>::of(format_args!("{NAME}: {content}"));
     // The line always ends, even if its text had to be cut.
@@ -98,30 +107,64 @@ pub fn message(content: fmt::Arguments<'_>) {
     line.length += 1;
     assert!(line.length > NAME.len());
     assert!(line.length <= limits::MESSAGE_SIZE_BYTES_MAX);
-    write_all(STDERR, &line.bytes[..line.length]);
+    write_to_stderr(&line.bytes[..line.length])
 }
 
-/// Writes text to a standard stream, within a time limit. Returns whether all of it was written.
-pub fn write_all(descriptor: i32, bytes: &[u8]) -> bool {
-    assert!(matches!(descriptor, 1 | STDERR));
+/// Writes text to stderr, within a time limit for all of it. Returns whether all of it was written.
+///
+/// Stderr is usually not set to "would block", so a write to a full pipe or a stopped terminal
+/// would wait without limit. That is why each piece is written only when there is room for it.
+fn write_to_stderr(bytes: &[u8]) -> bool {
+    assert!(!bytes.is_empty());
+    let end = Instant::now() + Duration::from_millis(limits::MESSAGE_WAIT_MS_MAX);
+    let size_max = if is_terminal(STDERR) {
+        limits::TERMINAL_WRITE_SIZE_BYTES_MAX
+    } else {
+        PIPE_WRITE_SIZE_BYTES_ATOMIC
+    };
+    let mut rest = bytes;
+    for _ in 0..=bytes.len() {
+        if rest.is_empty() {
+            return true;
+        }
+        if !is_writable_until(STDERR, end) {
+            return false;
+        }
+        let piece = &rest[..rest.len().min(limits::index(size_max))];
+        match write(STDERR, piece) {
+            Ok(written) => {
+                assert!(written > 0, "each pass makes progress");
+                rest = &rest[limits::index(written)..];
+            }
+            Err(error) if error.is_would_block() => {}
+            // There is no other place to report that a message cannot be written.
+            Err(_) => return false,
+        }
+    }
+    assert!(!rest.is_empty());
+    false
+}
+
+/// Writes text that the user asked for to stdout. Returns whether all of it was written.
+pub fn write_to_stdout(bytes: &[u8]) -> bool {
+    assert!(!bytes.is_empty());
     let mut rest = bytes;
     let wait = Duration::from_millis(limits::MESSAGE_WAIT_MS_MAX);
     for _ in 0..=bytes.len() {
         if rest.is_empty() {
             return true;
         }
-        match write(descriptor, rest) {
+        match write(STDOUT, rest) {
             Ok(written) => {
                 assert!(written > 0, "each pass makes progress");
                 rest = &rest[limits::index(written)..];
             }
             Err(error) if error.is_would_block() => {
-                match readiness_within(descriptor, Interest::Write, wait) {
+                match readiness_within(STDOUT, Interest::Write, wait) {
                     Ok(readiness) if readiness.writable => {}
                     _ => return false,
                 }
             }
-            // There is no other place to report that a message cannot be written.
             Err(_) => return false,
         }
     }
@@ -133,9 +176,24 @@ pub fn write_all(descriptor: i32, bytes: &[u8]) -> bool {
 pub fn stop(reason: fmt::Arguments<'_>) -> ! {
     allocator::GUARD.allow_for_stopping();
     const { assert!(limits::MESSAGE_SIZE_BYTES_MAX > 256, "a reason and its place fit in") };
-    message(format_args!("internal error: {reason}"));
+    let _is_written = write_line(format_args!("internal error: {reason}"));
     assert!(allocator::GUARD.permits());
+    #[cfg(debug_assertions)]
+    if _is_written {
+        write_to_stderr(called_functions().as_bytes());
+    }
     std::process::abort();
+}
+
+/// The functions that are being called at the moment, with file and line. Only a debug build knows
+/// them, so the program that most users have shows nothing of this.
+#[cfg(debug_assertions)]
+fn called_functions() -> String {
+    assert!(allocator::GUARD.permits(), "the list needs memory");
+    let mut list = std::backtrace::Backtrace::force_capture().to_string();
+    list.truncate(list.floor_char_boundary(limits::FAULT_TRACE_SIZE_BYTES_MAX));
+    assert!(list.len() <= limits::FAULT_TRACE_SIZE_BYTES_MAX);
+    list
 }
 
 /// Makes failed assertions stop the whole tool with a one-line diagnostic, on any thread.
@@ -264,6 +322,21 @@ mod tests {
         let message = "assertion `left == right` failed: reason\n  left: 1\n right: \"a\\nb\"";
         let expected = "assertion `left == right` failed: reason left: 1 right: \"a\\nb\"";
         assert_eq!(OneLine(message).to_string(), expected);
+    }
+
+    /// Goal: 007/FR-020: the list of functions has a limit, however deep the calls are. Method: ask
+    /// for it after more calls than fit in.
+    #[test]
+    #[cfg(debug_assertions)]
+    fn the_list_of_functions_has_a_limit() {
+        fn deeper(calls: u32) -> String {
+            // The addition keeps the compiler from reusing the place on the stack.
+            if calls == 0 { called_functions() } else { deeper(calls - 1) + "" }
+        }
+        let list = deeper(2_000);
+        assert!(list.len() <= limits::FAULT_TRACE_SIZE_BYTES_MAX);
+        assert!(list.len() > limits::FAULT_TRACE_SIZE_BYTES_MAX - 4);
+        assert!(list.contains("deeper"));
     }
 
     /// Goal: every result group has a reason in plain words. Method: format one code of each and

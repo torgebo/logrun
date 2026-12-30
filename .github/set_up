@@ -1,0 +1,95 @@
+#!/bin/sh
+# Prepares a fresh machine of GitHub for the checks and for a release:
+#
+#   .github/set_up PART...
+#
+#   packages           The C compiler for musl, the programs that the tests start, and Rust
+#   nix                Nix, in a fixed version
+#   virtual_machines   Access to the hardware support for virtual machines
+#   arm_machine        Only the question which machine runs the systems for ARM. The answer is a
+#                      line for GITHUB_OUTPUT
+#
+# Only for these machines, because it changes the system. On other computers, see "Develop" and
+# "System tests" in the README.
+set -eu
+
+# What the README lists for Debian and Ubuntu, under "Install" and "Develop".
+packages="gcc musl-tools \
+bash git htop less man-db nano netbase perl procps python3 util-linux vim"
+
+# The installation script contains the checksums of everything that it downloads. Both lines change
+# together. The checksum of a version is in `install.sha256` in the same folder.
+nix_address=https://releases.nixos.org/nix/nix-2.36.1/install
+nix_checksum=70747cfedea7aa9306e0aed7344736d95602c7c85578a2d4b5f23e9a3f1bcd36
+
+download_s_max=300
+# The tests of this script replace it.
+kvm="${SET_UP_KVM:-/dev/kvm}"
+
+set_up_packages() {
+    sudo apt-get update --quiet
+    # shellcheck disable=SC2086 # The list consists of several words.
+    sudo apt-get install --quiet --yes --no-install-recommends $packages
+    # The version, components and targets of `rust-toolchain.toml`.
+    rustup toolchain install
+}
+
+set_up_nix() {
+    folder="$(mktemp -d)"
+    cd "$folder"
+    curl --fail --silent --show-error --location --max-time "$download_s_max" \
+        --output install "$nix_address"
+    echo "$nix_checksum  install" | sha256sum --check
+    # As a service, so that it is in the same place as on a developer's computer.
+    sh install --daemon --yes --no-channel-add
+    cd "$OLDPWD"
+}
+
+set_up_virtual_machines() {
+    # The setting that GitHub itself names for the emulator of Android.
+    rule='KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"'
+    echo "$rule" | sudo tee /etc/udev/rules.d/99-kvm.rules
+    sudo udevadm control --reload-rules
+    sudo udevadm trigger --name-match=kvm
+    sudo udevadm settle --timeout=30
+    if [ ! -e "$kvm" ]; then
+        echo "FAILED: this machine offers no hardware support for virtual machines" >&2
+        exit 1
+    elif ! (: <>"$kvm") 2>/dev/null; then
+        echo "FAILED: the hardware support for virtual machines may not be used" >&2
+        exit 1
+    fi
+}
+
+# Everybody says something else about GitHub's machines for ARM, so this one is asked (FR-007). If
+# it offers no hardware support, its systems are emulated on x86_64.
+ask_arm_machine() {
+    machine=ubuntu-24.04
+    if [ "$(uname -m)" = aarch64 ] && (set_up_virtual_machines) >&2; then
+        machine=ubuntu-24.04-arm
+    fi
+    echo "machine=$machine"
+}
+
+if [ $# -eq 0 ]; then
+    echo "Usage: .github/set_up PART..." >&2
+    exit 2
+fi
+for part in "$@"; do
+    case "$part" in
+        packages | nix | virtual_machines | arm_machine) ;;
+        *) echo "Unknown part: $part" >&2; exit 2 ;;
+    esac
+done
+if [ "${GITHUB_ACTIONS:-}" != true ]; then
+    echo "FAILED: this script is only for machines of GitHub, because it changes the system" >&2
+    exit 1
+fi
+for part in "$@"; do
+    case "$part" in
+        packages) set_up_packages ;;
+        nix) set_up_nix ;;
+        virtual_machines) set_up_virtual_machines ;;
+        arm_machine) ask_arm_machine ;;
+    esac
+done

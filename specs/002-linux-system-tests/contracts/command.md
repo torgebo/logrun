@@ -15,6 +15,7 @@ of the computer.
 | `--scenario ID` | Only this scenario. Can be repeated |
 | `--arch x86_64\|aarch64` | Systems of this architecture, emulated if the computer has another one |
 | `--program PATH` | Test this program file instead of building one |
+| `--other-program PATH` | The same for the other architecture. With `--program` and `--arch aarch64`, C23 needs it to exchange a store |
 | `--jobs N` | At most N machines at once |
 | `--open` | Start the one selected system and open a command line in it. With `--scenario`, after its preparation |
 | `--prepare` | Only download and prepare the selected systems |

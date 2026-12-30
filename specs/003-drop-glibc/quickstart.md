@@ -127,4 +127,4 @@ podman run --rm -v "$PWD:/src:ro" -w /src -e CARGO_TARGET_DIR=/tmp/target logrun
 Expected: `ELF 64-bit LSB executable, ARM aarch64`, `statically linked`, then `out`, `err`,
 `status 7` and `complete|exited|7`. The script ends with an error if anything differs.
 
-Before the first release for aarch64, checks 1 and 4 have to pass on a real ARM computer.
+Checks 1 and 4 run on a real ARM processor before every release (`tests/check`, see 007).

@@ -1,0 +1,46 @@
+#!/usr/bin/env -S python3 -B
+"""Prints the commands with which the README lets users download and check the present version, so
+that a test can do exactly the same:
+
+  release/readme_commands [--wget]
+
+With --wget, only the first part, for a system without `curl` and `gh`. A line after each part ends
+the script if the part has failed. Users do not need it, because they see each result.
+"""
+
+import re
+import sys
+
+import shared
+
+# `sh -e` does not stop for a failure between two `&&`.
+_STOP = "[ $? -eq 0 ] || exit 1\n"
+_DOWNLOAD = re.compile(r"^curl .* &&$", re.MULTILINE)
+
+
+def with_wget(command):
+    """The README names another command for one line of the first part."""
+    found = re.findall(r"`(wget [^`]+ &&)`", shared.read("README.md"))
+    if len(found) != 1 or len(_DOWNLOAD.findall(command)) != 1:
+        raise shared.Problem("README.md does not name one command with `wget`")
+    return _DOWNLOAD.sub(lambda _: found[0], command)
+
+
+def main(arguments):
+    if arguments not in ([], ["--wget"]):
+        print("Usage: release/readme_commands [--wget]", file=sys.stderr)
+        return 2
+    try:
+        found = shared.commands(shared.project_version())
+        if not found:
+            raise shared.Problem('README.md has no commands under "Install"')
+        found = [with_wget(found[0])] if arguments else found
+        print("\n".join(command + _STOP for command in found), end="")
+    except shared.Problem as problem:
+        print(f"FAILED: {problem}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

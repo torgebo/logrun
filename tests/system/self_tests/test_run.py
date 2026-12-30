@@ -1,4 +1,5 @@
 import os
+import re
 import subprocess
 import time
 
@@ -89,6 +90,56 @@ class RunTest(RunnerTest):
         self.assertRegex(done.stderr, r"^About \d+\.\d GB are needed for downloads and test "
                          r"systems, and there are 1\.0\.\n$")
 
+    def needed_gb(self, processors, *options, architecture="x86_64", **changed):
+        """What the message demands on a computer with so many processors."""
+        nproc = self.folder / "nix" / "nproc"
+        nproc.write_text(f"#!/bin/sh\necho {processors}\n")
+        nproc.chmod(0o755)
+        self.write_program(0x3E if architecture == "x86_64" else 0xB7)
+        done = self.run_script(
+            "--arch", architecture, *options, SYSTEM_TESTS_FREE_DISK_KIB="0", **changed,
+            PATH=f"{nproc.parent}:{self.places['PATH']}")
+        self.assertEqual(done.returncode, 3, done.stderr)
+        return float(re.search(r"^About (\d+\.\d) GB are needed", done.stderr, re.M)[1])
+
+    def test_each_system_fits_on_a_computer_of_github(self):
+        """Goal: 007/FR-008: no job for one system fails for lack of space. Method: ask for each of
+        them, with 4 processors and nothing downloaded yet. These computers have 14 GB."""
+        for system in systems.read():
+            needed_gb = self.needed_gb(4, "--system", system.name,
+                                       architecture=system.architecture,
+                                       SYSTEM_TESTS_ROOTS=str(self.folder / "nothing"))
+            # The programs, a prepared image, and the machines that run at once.
+            expected_gb = 2 + (5 if system.image is None else system.image.size_bytes / 1e9 + 0.75)
+            expected_gb += 4 if system.architecture == os.uname().machine else 2 + 2.8
+            self.assertAlmostEqual(needed_gb, expected_gb, delta=0.11, msg=system.full_name)
+            self.assertLess(needed_gb, 14)
+
+    def test_disk_space_depends_on_the_machines_at_once(self):
+        """Goal: a small computer is not refused because of machines that it never starts. Method:
+        the difference between numbers of processors, `--jobs`, and emulated systems, which need
+        two processors each."""
+        four = self.needed_gb(4)
+        self.assertAlmostEqual(self.needed_gb(8) - four, 4)
+        self.assertAlmostEqual(self.needed_gb(99) - four, limits.MACHINES_MAX - 4)
+        self.assertAlmostEqual(four - self.needed_gb(4, "--jobs", "1"), 3)
+        self.assertAlmostEqual(self.needed_gb(4, "--jobs", "9"), four)
+        emulated = "aarch64" if os.uname().machine == "x86_64" else "x86_64"
+        one = self.needed_gb(1, architecture=emulated)
+        self.assertAlmostEqual(self.needed_gb(3, architecture=emulated), one)
+        self.assertAlmostEqual(self.needed_gb(8, architecture=emulated) - one, 3)
+
+    def test_the_other_program_is_checked_too(self):
+        """Goal: C23 moves a store between two architectures, with a program for each. Method: the
+        same file for both, then one for the other architecture."""
+        other = self.folder / "other"
+        other.write_bytes(b"\x7fELF" + bytes(14) + b"\x3e\x00")
+        done = self.run_script("--other-program", other)
+        self.assertEqual((done.returncode, done.stderr),
+                         (3, f"{other} is not a program for aarch64\n"))
+        other.write_bytes(b"\x7fELF" + bytes(14) + b"\xb7\x00")
+        self.assertEqual(self.run_script("--other-program", other).returncode, 2)
+
     def test_wrong_program_files_are_refused(self):
         """Goal: only a file as users get it is tested (FR-010). Method: another architecture, a
         text, a missing file, and one that can simulate failures."""
@@ -118,13 +169,16 @@ class RunTest(RunnerTest):
         """Goal: the check for disk space is right, although the shell cannot read JSON. Method: the
         same sum in the script and in the runner."""
         for architecture in systems.ARCHITECTURES:
-            chosen = [s for s in systems.read() if s.architecture == architecture and s.image]
+            wanted = [s for s in systems.read() if s.architecture == architecture]
+            chosen = [s for s in wanted if s.image]
             script = RUN.read_text()
             function = script[script.index("wanted_images() {"):script.index("check_nix() {")]
             words = ["sh", "-c", f"{function}\narchitecture={architecture} systems=\nwanted_images"]
             done = subprocess.run(words, cwd=places.PROJECT, capture_output=True, text=True)
             found = dict(line.split() for line in done.stdout.splitlines())
             expected = {s.image.file_name: str(s.image.size_bytes) for s in chosen}
+            if chosen != wanted:
+                expected["BUILT"] = "0"
             self.assertEqual(found, expected)
 
     def test_own_settings_do_not_reach_the_tests(self):

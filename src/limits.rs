@@ -48,6 +48,9 @@ pub const PASSES_WITHOUT_WAIT_MAX: u32 = 8;
 pub const SIGNALS_PER_PASS_MAX: u32 = 64;
 /// Longest message on stderr. Longer ones are cut.
 pub const MESSAGE_SIZE_BYTES_MAX: usize = 1024;
+/// Longest list of called functions after a fault in the tool, only in builds with additional
+/// checks (specs/007-github-ci-releases/research.md, R6).
+pub const FAULT_TRACE_SIZE_BYTES_MAX: usize = 65_536;
 /// How long a message may wait for a full stderr.
 pub const MESSAGE_WAIT_MS_MAX: u64 = 1_000;
 

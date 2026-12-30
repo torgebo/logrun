@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.101"
 description = "Runs a command unchanged and records its output, outcome and timing in SQLite"
+license = "MIT OR Apache-2.0"
 publish = false
 
 # The entry point replaces the usual `main`, so the test harness cannot be linked into it.
@@ -30,6 +31,14 @@ panic = "abort"
 overflow-checks = true
 codegen-units = 1
 lto = "thin"
+# Published files contain no paths of the computer that built them, and are the same from any folder.
+trim-paths = "all"
+
+# The debug build that is published beside the program: the usual one for development, also without
+# paths of the computer.
+[profile.debug-build]
+inherits = "dev"
+trim-paths = "all"
 
 [lints.rust]
 unsafe_code = "deny"

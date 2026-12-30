@@ -3,6 +3,8 @@
 # Checks before the start. Afterwards the run ends with a message. Used by the self-tests, because
 # the checks themselves are in the shell script `run`.
 CHECKS_S_MAX = 10
+# One file of the runner's own tests. The slowest one takes 20 seconds.
+SELF_TESTS_S_MAX = 300
 
 # Start of a system until its first answer. Afterwards the scenario is `not run`.
 START_S_MAX = 90

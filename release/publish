@@ -1,0 +1,152 @@
+#!/usr/bin/env -S python3 -B
+"""Publishes a release, or shows what it would do:
+
+  release/publish TAG FILES RESULTS [--really]
+
+FILES is the folder with the files of the release, and RESULTS the one with the results of all
+checks. Without --really, nothing is written. See
+specs/007-github-ci-releases/contracts/release.md.
+"""
+
+import json
+import os
+import pathlib
+import shlex
+import sys
+import tempfile
+
+import description
+import evidence
+import shared
+
+USAGE = "Usage: release/publish TAG FILES RESULTS [--really]"
+
+
+class Publication:
+    """A release on its way to GitHub. Users see nothing of it before the last step."""
+
+    def __init__(self, tag, files, repository, notes):
+        self.tag, self.version = tag, tag[1:]
+        self.repository, self.notes = repository, notes
+        self.proof = files / shared.proof_name(self.version)
+        names = [*shared.file_names(self.version), shared.CHECKSUMS]
+        self.tested = [files / name for name in names]
+
+    def run(self):
+        self.check_tag()
+        self.check_proof()
+        self.delete_drafts()
+        self.ask(*self.creation())
+        self.compare_files()
+        self.ask(*self.publication())
+        if not shared.is_published(self.repository, self.tag):
+            raise shared.Problem(f"the release {self.tag} is not visible after its publication")
+
+    def ask(self, *words):
+        done = shared.github(*words)
+        if done.returncode != 0:
+            reason = done.stderr.strip() or f"status {done.returncode}"
+            raise shared.Problem(f"`gh {words[0]} {words[1]}` failed: {reason}")
+        return done.stdout
+
+    def check_tag(self):
+        """The tag may have moved while the tests were running."""
+        if shared.is_published(self.repository, self.tag):
+            raise shared.Problem(f"the release {self.tag} has been published already")
+        found = json.loads(self.ask("api", f"repos/{self.repository}/commits/tags/{self.tag}"))
+        tested = os.environ["GITHUB_SHA"]
+        if found["sha"] != tested:
+            raise shared.Problem(f"the tag {self.tag} no longer names the tested commit {tested}")
+
+    def check_proof(self):
+        """With the command from the README, before anybody else needs it."""
+        if not self.proof.is_file():
+            raise shared.Problem(f"{self.proof.name} is missing")
+        workflow = f"{self.repository}/.github/workflows/release.yml"
+        for path in self.tested:
+            done = shared.github(
+                "attestation", "verify", path, "--bundle", self.proof, "--repo", self.repository,
+                "--signer-workflow", workflow, "--source-ref", f"refs/tags/{self.tag}")
+            if done.returncode != 0:
+                reason = f"the proof of origin does not fit {path.name}: {done.stderr.strip()}"
+                raise shared.Problem(reason)
+
+    def delete_drafts(self):
+        """What an interrupted attempt has left behind. The newest releases come first."""
+        address = f"repos/{self.repository}/releases"
+        for release in json.loads(self.ask("api", f"{address}?per_page=100")):
+            if release["tag_name"] == self.tag and release["draft"]:
+                self.ask("api", "--method", "DELETE", f"{address}/{release['id']}")
+
+    def creation(self):
+        kind = ["--prerelease"] if shared.is_trial(self.version) else []
+        return ["release", "create", self.tag, "--repo", self.repository, "--verify-tag",
+                "--draft", "--title", f"logrun {self.version}", "--notes-file", self.notes,
+                *kind, *self.tested, self.proof]
+
+    def compare_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.ask("release", "download", self.tag, "--repo", self.repository, "--dir", folder)
+            stored = {path.name: path.read_bytes() for path in pathlib.Path(folder).iterdir()}
+        sent = {path.name: path.read_bytes() for path in [*self.tested, self.proof]}
+        for name in sorted({*sent, *stored}):
+            if sent.get(name) != stored.get(name):
+                raise shared.Problem(f"{name} is not the same on GitHub")
+
+    def publication(self):
+        latest = "--latest=false" if shared.is_trial(self.version) else "--latest"
+        return ["release", "edit", self.tag, "--repo", self.repository, "--draft=false", latest]
+
+    def show(self):
+        for words in (self.creation(), self.publication()):
+            print("would run: gh", shlex.join(map(str, words)))
+
+
+def check_origin(tag):
+    """Publishing needs the rights of the workflow. A developer's login is never enough."""
+    needed = ("GITHUB_REPOSITORY", "GITHUB_SHA", "GH_TOKEN")
+    is_run = os.environ.get("GITHUB_ACTIONS") == "true" and all(map(os.environ.get, needed))
+    if not is_run or os.environ.get("GITHUB_REF") != f"refs/tags/{tag}":
+        raise shared.Problem("only the release workflow on GitHub may publish, for a tag")
+
+
+def publish(tag, files, results, *, is_real):
+    if is_real:
+        check_origin(tag)
+    repository = os.environ.get("GITHUB_REPOSITORY") or "OWNER/logrun"
+    found = evidence.read(tag[1:], files, results)
+    problems = list(evidence.problems(tag[1:], files, found))
+    if problems:
+        return problems
+    text = description.write(tag[1:], repository, found)
+    print(text)
+    with tempfile.TemporaryDirectory() as folder:
+        notes = pathlib.Path(folder) / "description.md"
+        notes.write_text(text)
+        publication = Publication(tag, files, repository, notes)
+        if is_real:
+            publication.run()
+        else:
+            publication.show()
+    return []
+
+
+def main(words):
+    options = [word for word in words if word.startswith("-")]
+    words = [word for word in words if not word.startswith("-")]
+    is_tag = bool(words) and words[0].startswith("v") and shared.is_version(words[0][1:])
+    if len(words) != 3 or options not in ([], ["--really"]) or not is_tag:
+        print(USAGE, file=sys.stderr)
+        return 2
+    folders = [pathlib.Path(word).resolve() for word in words[1:]]
+    try:
+        problems = publish(words[0], *folders, is_real=bool(options))
+    except (shared.Problem, OSError) as problem:
+        problems = [problem]
+    for problem in problems:
+        print(f"FAILED: {problem}", file=sys.stderr)
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

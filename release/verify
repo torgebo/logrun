@@ -1,0 +1,100 @@
+#!/usr/bin/env -S python3 -B
+"""Checks before a release, and before anything is built, that all files name the same version:
+
+  release/verify [TAG]
+
+See specs/007-github-ci-releases/contracts/release.md.
+"""
+
+import os
+import re
+import sys
+
+import shared
+
+
+def tag_problems(tag, version):
+    if not tag.startswith("v") or not shared.is_version(tag[1:]):
+        yield f"the tag {tag} is not `v` and a version"
+    elif tag[1:] != version:
+        yield f"the tag {tag} does not fit version {version} in Cargo.toml"
+
+
+def lock_problems(version):
+    locked = shared.project_version("Cargo.lock")
+    if locked != version:
+        yield f"Cargo.lock contains version {locked} instead of {version}"
+
+
+def change_log_problems(version):
+    changes = shared.section(shared.read("CHANGELOG.md"), f"## {version}")
+    place = f"the section for {version} in CHANGELOG.md"
+    if changes is None:
+        yield f"CHANGELOG.md has no section `## {version}`"
+        return
+    if not re.match(r"[^#\s]", changes):
+        yield f"{place} does not say what has changed"
+    if not shared.section(changes, "### Stores"):
+        yield f"{place} has no part `### Stores`"
+
+
+def readme_problems(version):
+    """The version in the commands for users. For a trial version, they stay as they are."""
+    install = shared.section(shared.read("README.md"), "## Install") or ""
+    named = set(re.findall(r"^version=(\S+)$", install, re.MULTILINE))
+    if not named:
+        yield 'README.md names no version under "Install"'
+    for other in sorted(named - {version}):
+        if not shared.is_trial(version):
+            yield f'README.md names version {other} under "Install" instead of {version}'
+
+
+def project_problems(repository):
+    """The address of the project, which only GitHub knows."""
+    name = r"([\w.-]+/[\w.-]+)"
+    places = rf"github\.com/{name}/releases|--repo {name}|--signer-workflow {name}/"
+    found = re.findall(places, shared.read("README.md"))
+    if not any(address for address, _, _ in found):
+        yield "README.md does not say where to download the program"
+    for other in sorted({name for names in found for name in names if name} - {repository}):
+        yield f"README.md names the project {other} instead of {repository}"
+
+
+def problems(tag):
+    version = shared.project_version()
+    if tag:
+        yield from tag_problems(tag, version)
+    yield from lock_problems(version)
+    yield from change_log_problems(version)
+    yield from readme_problems(version)
+    if repository := os.environ.get("GITHUB_REPOSITORY"):
+        yield from project_problems(repository)
+        if tag and shared.is_version(tag[1:]) and shared.is_published(repository, tag):
+            yield f"the release {tag} has been published already"
+
+
+def main(arguments):
+    if len(arguments) > 1:
+        print("Usage: release/verify [TAG]", file=sys.stderr)
+        return 2
+    tag = arguments[0] if arguments else ""
+    found = []
+    try:
+        for problem in problems(tag):
+            found.append(problem)
+    except shared.Problem as problem:
+        found.append(problem)
+    for problem in found:
+        print(f"FAILED: {problem}", file=sys.stderr)
+    if not found:
+        version = shared.project_version()
+        print(f"{version}: all files name the same version")
+        # The later jobs of the workflow need the tag, also in a run that publishes nothing.
+        if output := os.environ.get("GITHUB_OUTPUT"):
+            with open(output, "a", encoding="utf-8") as file:
+                print(f"tag=v{version}", file=file)
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

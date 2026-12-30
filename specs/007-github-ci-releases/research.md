@@ -49,6 +49,10 @@ support. The two ARM systems are emulated on x86_64 machines (R3).
 which is meant for 8 of them. With 4 processors, there are 4. If the amount depends on their number,
 NixOS as the largest system needs about 11 instead of 15 GB.
 
+Measured with 4 processors: all scenarios on NixOS took at most 1.6 GB for running machines, which is 0.4 GB
+for each, and two emulated ARM systems 0.1 GB. The check goes on asking for 1 GB for each. The images that a
+system is prepared from took up to 0.7 GB (Ubuntu 22.04), so it now asks for 0.75 GB instead of 0.5.
+
 **Images are not stored between runs.** The storage that GitHub offers is limited to 10 GB and is emptied
 after some days without use, so a release could not rely on it. An image that its supplier has deleted
 therefore stops the run with its name, and the entry in `systems.json` has to be updated, as today.
@@ -290,6 +294,113 @@ Visitors then see the README of the next version, so its section "Install" names
 
 GitHub switches weekly runs off after 60 days without any activity in the project. Nothing has changed by
 then, but they have to be switched on again later. The instructions for maintainers say so.
+
+## Results
+
+Measured and tried while building this, on the same computer.
+
+### Checks for a change (User Story 1)
+
+| Part | Time, 8 processors | Tests |
+|------|--------------------|-------|
+| `style` | 1 to 11 s | 13 |
+| `tests` | 58 to 82 s, from scratch 2 min with 3 processors | 292 |
+| `alpine` | 2 min | 292 |
+| `tools` | 40 to 80 s, together with `tests` | 205 |
+
+13 tests are left out of `tests` and `alpine`: 12 measure speed and memory of a release build, and one
+runs as part of the same command for the release build. A test that is left out for any other reason
+counts as failed.
+
+Deliberate faults in copies of the project (SC-002). Each was reported by the right part and named in the
+summary:
+
+| Fault | Reported by |
+|-------|-------------|
+| An unused variable | `style`: `error: unused variable`, with the command |
+| A building block with `@v7` instead of a commit | `style`: `workflows_follow_the_rules`; `tools`: `unpinned-uses` |
+| A failing test | `tests` and `alpine`: `tests/limits.rs: deliberately_wrong`, with both values above the summary |
+| A test that fails only on Alpine | Only `alpine`: `deliberately_wrong_on_alpine` |
+| `htop` is not installed | `tests`: `htop_reacts_to_single_keys`, and the name of the missing program |
+
+The self-tests of `tests/check` and `.github/set_up` noticed 20 of 20 deliberate faults in these scripts.
+The packages exist in Ubuntu 24.04, tried in a container.
+
+### The files of a release (User Story 2)
+
+- `release/build` gave the same checksums in two folders with different names, although one of them had
+  other compiler settings in its environment. It takes about a minute with 4 processors.
+- A program has 1.4 MB as a packed file, a debug build 4.2 MB.
+- The commands of the README ran as they are, with a local server in place of GitHub: on Ubuntu with
+  `curl`, and in a plain Alpine container with its own `wget`. With one changed bit in the file, both ended
+  with a failure before anything was unpacked.
+- What the linker puts into all four programs is named in `THIRD-PARTY-LICENSES.md`. The start code for ARM
+  has other names there than for x86_64, which was missing.
+
+### ARM (User Story 3)
+
+In emulation on the developer's computer:
+
+- C23, C25 and C32 passed on both ARM systems.
+- All tests that need no virtual machine ran on Alpine 3.25 for ARM: 263 passed. 11 failed, each because
+  something took longer than allowed: 30 seconds for one run, 100 ms for Git, or 5 to 10 seconds for a locked
+  store. Emulated processors are too slow for them, and no test assumes x86_64. A real ARM processor has to
+  pass all of them, which GitHub will show.
+- The commands of the README ran in the same system, with the same result as on x86_64.
+- `gdb` shows functions and lines in the debug build for ARM as well.
+
+### Debug builds (User Story 5)
+
+With a deliberate fault in `run::main`, all four programs show the same first line. Both debug builds also
+name the function, `src/run.rs` and the line. The program did not grow by this: the 168 bytes more come from
+the correction below. `gdb` stops at functions of the debug build and shows their lines. In the program, it
+finds no lines.
+
+**Fault found on the way, in every earlier version**: if stderr was a full pipe that nobody reads, or a
+terminal stopped with Ctrl-S, `logrun` waited for it without limit, although 1 second is documented. This
+also affected ordinary warnings. Now it writes only when there is room, and drops the message after 1 second.
+
+### The history without the address (FR-031, SC-009)
+
+`prepare_history` with an invented address, tried on a clone of this project: 25 commits have the new
+address and the same files, names, dates and messages as before, and the old address is in no object of the
+copy. One more commit replaces the identifiers of commits in 14 files. It takes 3 seconds.
+
+### One complete run with the files of a release
+
+Everything ran with the files of one `release/build`:
+
+| Check | Result |
+|-------|--------|
+| `tests/check finished`, on Ubuntu 24.04 and on Alpine 3.25 | 546 passed each: the suite with the program and with the debug build |
+| `tests/check speed` | All 12 passed. 1 GB of output to a file takes 332 instead of 227 ms, a short command 6 ms, and at most 29 MiB of memory are used |
+| `tests/system/check_detection` | 8 of 8 faults noticed |
+| All system tests on x86_64 | 341 of 341 scenarios in 27 minutes, on 11 systems. Running machines took at most 1.8 GB |
+| `release/publish` with these results | Accepts them, and names the four that are missing: `finished`, `speed` and both test systems on ARM |
+
+### What only GitHub can show
+
+Everything else was confirmed on the developer's computer. These points stay open until the requester has
+pushed the project and checks 5 to 8 of the quickstart have passed:
+
+| Requirement | Open |
+|-------------|------|
+| FR-001, FR-012, FR-022, SC-001 | Whether the workflows start by themselves, their rights, and how long they take |
+| FR-006, FR-007, SC-006 | All tests and measurements on a real ARM processor |
+| FR-008 | Hardware support for virtual machines on GitHub's x86_64 machines |
+| FR-017, SC-007 | The proof of origin. Checking the checksum was tried, also with a changed file |
+| FR-019 | That GitHub refuses to change a published release or its tag |
+| SC-002 | A fault that only appears on ARM, and that a fault during a release leaves nothing visible |
+| SC-003, SC-004 | The time that a new user and a maintainer need |
+| SC-005 | The comparison of checksums for the ARM files. For x86_64 it was tried with actual results |
+
+### Deliberate faults in the scripts
+
+| Scripts | Noticed by their self-tests |
+|---------|-----------------------------|
+| `tests/check`, `.github/set_up` | 20 of 20 |
+| `release/` | 85 of 86. Without `gzip --no-name`, the files stay the same |
+| `prepare_history`, disk space in `tests/system/run` | 22 of 24. The other two changes have no effect: a second check of the result, and tags that are not there any more |
 
 ## Sources
 

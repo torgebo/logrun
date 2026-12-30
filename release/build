@@ -1,0 +1,138 @@
+#!/bin/sh
+# Builds all files of a release, with the same bytes on every computer:
+#
+#   release/build [DIR]
+#
+# DIR is `target/release-files` unless named. Needs an x86_64 computer with Nix. See
+# specs/007-github-ci-releases/contracts/release.md.
+set -eu
+
+size_bytes_max=20000000
+platforms="x86_64 aarch64"
+
+fail() {
+    echo "FAILED: $1" >&2
+    exit 1
+}
+
+# Builds the program and the debug build for one platform, from the exported commit. Nothing of the
+# developer's environment reaches the compiler. An empty value of the last variable makes Cargo
+# ignore the settings in its folder as well.
+compile() {
+    for profile in --release "--profile debug-build"; do
+        # shellcheck disable=SC2016,SC2086 # The inner shell reads the settings, and the profile
+        # consists of two words.
+        (cd "$work/source" && env -i PATH="$PATH" HOME="$HOME" \
+            ${CARGO_HOME:+CARGO_HOME="$CARGO_HOME"} ${RUSTUP_HOME:+RUSTUP_HOME="$RUSTUP_HOME"} \
+            CARGO_ENCODED_RUSTFLAGS= \
+            sh -c '. "$1/settings"; shift; exec "$@"' sh "$tools" \
+            cargo build $profile --locked --target "$1-unknown-linux-musl" \
+            --target-dir "$work/$1")
+    done
+}
+
+# Refuses a program that must not be published (FR-013, FR-016, FR-021).
+check_program() {
+    program="$1"
+    name="$2"
+    case "$name" in
+        *x86_64*) machine=X86-64 ;;
+        *) machine=AArch64 ;;
+    esac
+    if ! "$tools/bin/readelf" -h -l "$program" | grep -q "Machine: .*$machine"; then
+        fail "$name is not a program for $platform"
+    elif "$tools/bin/readelf" -d -l "$program" | grep -q "NEEDED\|INTERP"; then
+        fail "$name needs a library"
+    elif grep -q LOGRUN_FAULT "$program"; then
+        fail "$name was built with fault_injection"
+    fi
+    for folder in /home/ /root/ /Users/ /nix/store/ .cargo/registry "$HOME" "$PWD"; do
+        # Some containers use `/` as the home folder.
+        if [ "$folder" != / ] && grep -qF -e "$folder" "$program"; then
+            fail "$name contains a path of this computer: $folder"
+        fi
+    done
+    if [ "$platform" = x86_64 ] && [ "$("$program" --version)" != "logrun $version" ]; then
+        fail "$name reports \`$("$program" --version)\` as its version"
+    fi
+}
+
+# Packs a program with the licences, always with the same order, owner, rights and times.
+pack() {
+    name="$2"
+    mkdir "$work/$name"
+    cp "$1" "$work/$name/logrun"
+    for file in LICENSE-APACHE LICENSE-MIT README.md THIRD-PARTY-LICENSES.md; do
+        cp "$work/source/$file" "$work/$name/"
+    done
+    "$tools/bin/tar" --create --directory "$work" --format=ustar --sort=name \
+        --owner=0 --group=0 --numeric-owner --mode='u=rwX,go=rX' \
+        --mtime="@$committed_s" "$name" |
+        "$tools/bin/gzip" -9 --no-name >"$work/files/$name.tar.gz"
+    size_bytes="$(wc -c <"$work/files/$name.tar.gz")"
+    if [ "$size_bytes" -gt "$size_bytes_max" ]; then
+        fail "$name.tar.gz has more than $size_bytes_max bytes: $size_bytes"
+    fi
+}
+
+if [ $# -gt 1 ]; then
+    echo "Usage: release/build [DIR]" >&2
+    exit 2
+fi
+case "${1:-}" in
+    "" | /*) files="${1:-}" ;;
+    *) files="$PWD/$1" ;;
+esac
+cd "$(dirname "$0")/.."
+files="${files:-$PWD/target/release-files}"
+
+if [ "$(uname -m)" != x86_64 ]; then
+    fail "a release is built on an x86_64 computer"
+elif ! git diff --quiet HEAD; then
+    fail "there are changes that are not committed"
+fi
+mkdir -p "$files" target
+if [ -n "$(find "$files" -mindepth 1 ! -name 'logrun-*.tar.gz' ! -name SHA256SUMS)" ]; then
+    fail "$files contains other files"
+fi
+version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+committed_s="$(git log -1 --format=%ct)"
+tools="$(tests/system/provide program_build)"
+
+# A folder of its own for each build. Cargo looks at the times of files, and those of an older
+# commit would make it take the program of a newer one.
+work="$(mktemp -d "$PWD/target/release-build.XXXXXX")"
+trap 'rm -rf "${work:?}"' EXIT
+mkdir "$work/source" "$work/files"
+git archive HEAD | tar -x -C "$work/source"
+
+for platform in $platforms; do
+    compile "$platform" >"$work/$platform.log" 2>&1 &
+    eval "process_$platform=$!"
+done
+for platform in $platforms; do
+    status=0
+    eval "wait \"\$process_$platform\"" || status=$?
+    cat "$work/$platform.log"
+    echo "$status" >"$work/$platform.status"
+done
+for platform in $platforms; do
+    if [ "$(cat "$work/$platform.status")" -ne 0 ]; then
+        fail "the program for $platform could not be built"
+    fi
+    for profile in release debug-build; do
+        name="logrun-$version-linux-$platform"
+        if [ "$profile" = debug-build ]; then
+            name="$name-debug"
+        fi
+        program="$work/$platform/$platform-unknown-linux-musl/$profile/logrun"
+        check_program "$program" "$name"
+        pack "$program" "$name"
+    done
+done
+(cd "$work/files" && LC_ALL=C sha256sum -- *.tar.gz >SHA256SUMS)
+
+rm -f "$files"/logrun-*.tar.gz "$files/SHA256SUMS"
+mv "$work/files"/* "$files/"
+echo "$files:"
+cat "$files/SHA256SUMS"

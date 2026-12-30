@@ -14,6 +14,9 @@ architecture of this computer.
   --scenario ID      Only this scenario. Can be repeated
   --arch ARCH        x86_64 or aarch64, emulated if this computer has another one
   --program PATH     Test this program file instead of building one
+  --other-program PATH
+                     The same for the other architecture. With --program and
+                     --arch aarch64, C23 needs it to exchange a store
   --jobs N           At most N machines at once
   --open             Start the one selected system and open a command line in it.
                      With --scenario, after its preparation
@@ -28,19 +31,21 @@ END
 }
 
 # What the checks look at. The tests of this script replace them.
-nix_folder="${SYSTEM_TESTS_NIX:-/nix/var/nix/profiles/default/bin}"
 kvm="${SYSTEM_TESTS_KVM:-/dev/kvm}"
 meminfo="${SYSTEM_TESTS_MEMINFO:-/proc/meminfo}"
 free_disk_kib="${SYSTEM_TESTS_FREE_DISK_KIB:-}"
 
 # Rough sizes in MB, apart from the images: the programs from Nix, the ones for another architecture
-# in addition, what the NixOS image is built from, one prepared image, and the machines that run at
-# the same time.
+# in addition, what the NixOS image is built from, the prepared images of a system, and one running
+# machine.
 programs_mb=2000
 emulator_mb=2800
 nixos_mb=5000
-prepared_mb=500
-running_mb=8000
+prepared_mb=750
+running_mb=1000
+# The same numbers as in `runner/limits.py`.
+machines_max=16
+machine_processors=2
 
 problems=0
 problem() {
@@ -48,24 +53,25 @@ problem() {
     problems=$((problems + 1))
 }
 
-# Prints `file name, size in bytes` for each image that is wanted. There is one field on each line.
+# Prints `file name, size in bytes` for each image that is wanted, and `BUILT` instead of the name
+# for one that Nix builds here. There is one field on each line of the list.
 wanted_images() {
     awk -F '"' -v architecture="$architecture" -v names="$systems " '
         $2 == "name" { name = $4 }
-        $2 == "architecture" { is_wanted = $4 == architecture }
+        $2 == "architecture" {
+            is_wanted = $4 == architecture && (names == " " || index(names, " " name " "))
+        }
+        $2 == "image" && /null/ { if (is_wanted) print "BUILT", 0 }
         $2 == "address" { file = $4; sub(".*/", "", file); gsub("[^0-9A-Za-z+._?=-]", "-", file) }
         $2 == "size_bytes" {
             size = $3; gsub("[^0-9]", "", size)
-            if (is_wanted && (names == " " || index(names, " " name " "))) print file, size
+            if (is_wanted) print file, size
         }' tests/system/systems.json
 }
 
 check_nix() {
-    if ! command -v nix-build >/dev/null && [ -x "$nix_folder/nix-build" ]; then
-        PATH="$nix_folder:$PATH"
-    fi
-    if ! command -v nix-build >/dev/null; then
-        problem 'Nix was not found. See "System tests" in the README.'
+    if ! tests/system/provide; then
+        problems=$((problems + 1))
     fi
 }
 
@@ -73,9 +79,12 @@ check_kvm() {
     if [ "$architecture" != "$(uname -m)" ]; then
         return
     elif [ ! -e "$kvm" ]; then
-        problem 'This computer offers no hardware support for virtual machines. It may be switched off in the firmware.'
+        problem 'This computer offers no hardware support for virtual machines. '\
+'It may be switched off in the firmware.'
     elif ! (: <>"$kvm") 2>/dev/null; then
-        problem 'Your account may not use /dev/kvm. Run: sudo usermod -aG kvm "$USER", then log in again.'
+        # shellcheck disable=SC2016 # The developer enters `$USER` as it is.
+        problem 'Your account may not use /dev/kvm. '\
+'Run: sudo usermod -aG kvm "$USER", then log in again.'
     fi
 }
 
@@ -86,33 +95,57 @@ check_memory() {
     fi
 }
 
+# On ARM, C23 needs a second system, which has another architecture on every computer.
+is_emulator_needed() {
+    [ "$architecture $(uname -m)" != "x86_64 x86_64" ]
+}
+
+machines_at_once() {
+    machines="$(nproc)"
+    if [ "$architecture" != "$(uname -m)" ]; then
+        machines=$((machines / machine_processors))
+    fi
+    for limit in "$machines_max" "$jobs"; do
+        case "$limit" in
+            "" | *[!0-9]*) ;; # The runner explains what is wrong.
+            *) if [ "$machines" -gt "$limit" ]; then machines="$limit"; fi ;;
+        esac
+    done
+    if [ "$machines" -lt 1 ]; then
+        machines=1
+    fi
+    echo "$machines"
+}
+
 check_disk() {
-    needed_mb="$running_mb"
+    needed_mb=$((running_mb * $(machines_at_once)))
     if [ ! -e "$roots/programs" ]; then
         needed_mb=$((needed_mb + programs_mb))
     fi
-    if [ "$architecture" != "$(uname -m)" ] && [ ! -e "$roots/emulator" ]; then
+    if is_emulator_needed && [ ! -e "$roots/emulator" ]; then
         needed_mb=$((needed_mb + emulator_mb))
     fi
     images="$(wanted_images)"
     while read -r file size; do
-        if [ -n "$file" ] && [ ! -e "$roots/$file" ]; then
+        if [ "$file" = BUILT ]; then
+            for link in "$roots"/nixos_image-*.qcow2; do
+                if [ ! -e "$link" ]; then
+                    needed_mb=$((needed_mb + nixos_mb))
+                fi
+            done
+        elif [ -n "$file" ] && [ ! -e "$roots/$file" ]; then
             needed_mb=$((needed_mb + size / 1000000 + prepared_mb))
         fi
     done <<END
 $images
 END
-    for link in "$roots"/nixos_image-*.qcow2; do
-        if [ ! -e "$link" ]; then
-            needed_mb=$((needed_mb + nixos_mb))
-        fi
-    done
     if [ -z "$free_disk_kib" ]; then
         free_disk_kib="$(df -Pk . | awk 'NR == 2 { print $4 }')"
     fi
     free_mb=$((free_disk_kib * 1024 / 1000000))
     if [ "$free_mb" -lt "$needed_mb" ]; then
-        problem "About $(in_gb "$needed_mb") GB are needed for downloads and test systems, and there are $(in_gb "$free_mb")."
+        problem "About $(in_gb "$needed_mb") GB are needed for downloads and test systems, \
+and there are $(in_gb "$free_mb")."
     fi
 }
 
@@ -122,7 +155,7 @@ in_gb() {
 }
 
 check_program() {
-    case "$architecture" in
+    case "$2" in
         x86_64) machine=3e ;;
         *) machine=b7 ;;
     esac
@@ -131,7 +164,7 @@ check_program() {
     case "$start" in
         7f454c46????????????????????????????"$machine"??) ;;
         *)
-            problem "$1 is not a program for $architecture"
+            problem "$1 is not a program for $2"
             return
             ;;
     esac
@@ -148,29 +181,34 @@ stop_if_something_is_missing() {
 
 architecture="$(uname -m)"
 program=
+other_program=
+jobs=
 systems=
-action=test
+action='test'
 previous=
 for argument in "$@"; do
     case "$previous" in
         --arch) architecture="$argument" ;;
         --program) program="$argument" ;;
+        --other-program) other_program="$argument" ;;
+        --jobs) jobs="$argument" ;;
         --system) systems="$systems $argument" ;;
     esac
     case "$argument" in
         --help) help; exit 0 ;;
-        --list | --self-test | --coverage) action=look ;;
-        --prepare) action=prepare ;;
+        --list | --self-test | --coverage) action='look' ;;
+        --prepare) action='prepare' ;;
     esac
     previous="$argument"
 done
-case "$program" in
-    "" | /*) ;;
-    *) program="$PWD/$program" ;;
+case "$architecture" in
+    x86_64) other_architecture=aarch64 ;;
+    *) other_architecture=x86_64 ;;
 esac
+started_in="$PWD"
 
 cd "$(dirname "$0")/../.."
-roots=target/system-tests/roots
+roots="${SYSTEM_TESTS_ROOTS:-target/system-tests/roots}"
 
 check_nix
 if [ "$action" != look ]; then
@@ -178,8 +216,14 @@ if [ "$action" != look ]; then
     check_memory
     check_disk
 fi
+if [ -n "$other_program" ]; then
+    other_program="$(cd "$started_in" && realpath -m "$other_program")"
+    check_program "$other_program" "$other_architecture"
+    set -- "$@" --other-program "$other_program"
+fi
 if [ -n "$program" ]; then
-    check_program "$program"
+    program="$(cd "$started_in" && realpath -m "$program")"
+    check_program "$program" "$architecture"
 elif [ "$action" = test ] && ! command -v cargo >/dev/null; then
     problem 'cargo was not found. See "Develop" in the README.'
 fi
@@ -190,42 +234,30 @@ for name in $(env | sed -n 's/^\(LOGRUN_[A-Za-z0-9_]*\)=.*/\1/p'); do
     unset "$name"
 done
 
-# Fetches or builds a part of `default.nix`. The link keeps it from being deleted by Nix.
-provide() {
-    nix-build tests/system/default.nix -A "$1" --out-link "$roots/$1" --log-format bar >/dev/null
-}
-
-# SQLite is written in C, so building it for another architecture needs a compiler for that one.
-use_other_compiler() {
-    provide aarch64_build
-    tools="$(readlink -f "$roots/aarch64_build")"
-    export CC_aarch64_unknown_linux_musl="$tools/bin/clang"
-    export AR_aarch64_unknown_linux_musl="$tools/bin/llvm-ar"
-    export CFLAGS_aarch64_unknown_linux_musl="--sysroot=$tools/system -resource-dir=$tools/compiler"
-    export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
-}
-
-mkdir -p "$roots"
-provide programs
-if [ "$action" != look ] && [ "$architecture" != "$(uname -m)" ]; then
-    provide emulator
+tests/system/provide programs >/dev/null
+if [ "$action" != look ] && is_emulator_needed; then
+    tests/system/provide emulator >/dev/null
 fi
 
+build() {
+    CARGO_TARGET_DIR="$PWD/target" cargo build --release --locked --target "$1-unknown-linux-musl"
+}
+
 if [ "$action" = test ] && [ -z "$program" ]; then
-    CARGO_TARGET_DIR="$PWD/target"
-    CARGO_BUILD_TARGET="$architecture-unknown-linux-musl"
-    export CARGO_TARGET_DIR CARGO_BUILD_TARGET
-    if [ "$architecture" != "$(uname -m)" ]; then
-        # A store moves between both architectures in C23.
-        CARGO_BUILD_TARGET="$(uname -m)-unknown-linux-musl" cargo build --release --locked
-        set -- "$@" --native-program "$PWD/target/$(uname -m)-unknown-linux-musl/release/logrun"
+    if is_emulator_needed; then
+        # SQLite is written in C, so building it for another architecture needs a compiler for that
+        # one.
+        # shellcheck source=/dev/null
+        . "$(tests/system/provide program_build)/settings"
     fi
-    if [ "$architecture" = aarch64 ] && [ "$(uname -m)" != aarch64 ]; then
-        use_other_compiler
+    if [ "$architecture" = aarch64 ] && [ -z "$other_program" ]; then
+        build "$other_architecture"
+        set -- "$@" --other-program \
+            "$PWD/target/$other_architecture-unknown-linux-musl/release/logrun"
     fi
-    cargo build --release --locked
-    program="$CARGO_TARGET_DIR/$CARGO_BUILD_TARGET/release/logrun"
-    check_program "$program"
+    build "$architecture"
+    program="$PWD/target/$architecture-unknown-linux-musl/release/logrun"
+    check_program "$program" "$architecture"
     stop_if_something_is_missing
 fi
 if [ -n "$program" ]; then
