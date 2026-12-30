@@ -2,10 +2,16 @@ import concurrent.futures
 import dataclasses
 import json
 import stat
+import subprocess
 import unittest.mock
 
-from runner import prepare, systems
+from runner import machine, packages, places, prepare, systems
 from self_tests import RunnerTest
+
+
+def mock_guest(layer):
+    """A machine of which only the disk exists."""
+    return unittest.mock.Mock(layer=layer)
 
 
 class PrepareTest(RunnerTest):
@@ -82,11 +88,35 @@ class PrepareTest(RunnerTest):
         other = prepare.Prepared(self.folder / f"{self.system.full_name}-{'b' * 16}.qcow2", {})
         self.assertIsNone(prepare.find_programs(other, "programs", ["/nix/store/one"]))
 
+    def disk(self, *words):
+        """Runs the program for disk images and returns what it prints."""
+        words = [places.program("qemu-img"), *map(str, words)]
+        return subprocess.run(words, check=True, capture_output=True, text=True).stdout
+
+    def test_images_go_on_working_in_a_folder_with_a_new_name(self):
+        """Goal: the developer can rename the project folder. Method: add programs to an image,
+        with a machine that only has a disk, rename the folder and open the result."""
+        folder, work = self.folder / "before" / "prepared", self.folder / "before" / "running"
+        for place in (folder, work):
+            place.mkdir(parents=True)
+        base = prepare.Prepared(folder / f"{self.system.full_name}-{'a' * 16}.qcow2", {})
+        self.disk("create", "-q", "-f", "qcow2", base.image, "1M")
+        layer = work / "system.qcow2"
+        self.disk("create", "-q", "-f", "qcow2", "-b", base.image, "-F", "qcow2", layer)
+        with unittest.mock.patch.object(machine, "Machine", return_value=mock_guest(layer)), \
+                unittest.mock.patch.object(packages, "install"):
+            made = prepare.add_programs(self.system, base, "programs", [], self.accounts, work)
+        (self.folder / "before").rename(self.folder / "after")
+        moved = self.folder / "after" / "prepared" / made.image.name
+        chain = json.loads(self.disk("info", "--backing-chain", "--output=json", moved))
+        names = [entry["filename"] for entry in chain]
+        self.assertEqual(names, [str(moved), str(moved.with_name(base.image.name))])
+
     def keep(self, path, old="nothing"):
         """Moves an empty disk to its place, as after the preparation of a machine."""
         layer = self.folder / "layer"
         layer.touch()
-        prepare._keep(unittest.mock.Mock(layer=layer), {}, path, old)
+        prepare._keep(mock_guest(layer), {}, path, old)
 
     def test_a_new_image_replaces_only_its_own_kind(self):
         """Goal: old images do not fill the disk, and other systems keep theirs. Method: replace

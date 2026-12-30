@@ -16,6 +16,8 @@ _BAR_WIDTH = 30
 _DISPLAY_PAUSE_S = 0.5
 # The speed is the average of so many displays, which hides short pauses of the connection.
 _SPEEDS_MAX = 20
+# Here, Nix keeps a link to each link that protects something from its cleaning.
+_REGISTERED = pathlib.Path("/nix/var/nix/gcroots/auto")
 
 
 class DownloadError(Exception):
@@ -32,6 +34,15 @@ class Item:
     @property
     def size_bytes(self):
         return sum(file.size_bytes for file in self.files)
+
+
+def _registered():
+    """The links that Nix knows. Another program can add or delete some in the meantime."""
+    for link in _REGISTERED.glob("*"):
+        try:
+            yield os.readlink(link)
+        except OSError:
+            continue
 
 
 class NixStore:
@@ -57,6 +68,14 @@ class NixStore:
             self._roots.mkdir(parents=True, exist_ok=True)
             self._nix("--realise", str(path), "--add-root", str(root))
         return path
+
+    def protect_again(self):
+        """Nix knows the links by their full path. After the project folder has got a new name, it
+        would delete everything that they protect."""
+        registered = set(_registered())
+        for root in sorted(self._roots.glob("*")):
+            if str(root) not in registered and root.is_symlink() and root.exists():
+                self._nix("--realise", os.readlink(root), "--add-root", str(root))
 
     def add(self, file, path):
         self._nix("--add-fixed", file.checksum_type, str(path))

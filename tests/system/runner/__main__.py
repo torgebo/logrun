@@ -179,6 +179,7 @@ class Session:
     def _download(self, needed):
         """The image of each system. A system whose image is missing does not stop the others."""
         store = downloads.NixStore()
+        store.protect_again()
         downloader = downloads.Downloader(store)
         items = {s: downloads.Item(s.full_name, (s.image,)) for s in needed if s.image}
         missing = downloader.missing(list(items.values()))

@@ -31,7 +31,7 @@ that is out of date.
 |-------|------|
 | Key | Checksum of image, setup description and runner version. If one changes, the image is prepared again |
 | Accounts | `tester` and `second`, both without special rights, and the administrator |
-| Place | `target/system-tests/prepared/` |
+| Place | `target/system-tests/prepared/`. An image with programs only contains the name of the image it is based on, which is in the same folder. The project folder can therefore be renamed |
 | With programs | A second image for each group of programs that scenarios need and the system lacks: one with all programs of the supplier, and on AlmaLinux 10 for aarch64 one with the kernel for large pages |
 
 It is only read after it has been created. Each scenario gets an empty layer of its own (FR-002).

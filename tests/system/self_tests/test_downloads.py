@@ -71,6 +71,25 @@ class DownloadsTest(RunnerTest):
     def file(self, name="a.qcow2", checksum=hashlib.sha256(CONTENT).hexdigest()):
         return systems.Image(f"{self.address}/{name}", len(CONTENT), "sha256", checksum)
 
+    def test_downloads_stay_protected_in_a_folder_with_a_new_name(self):
+        """Goal: Nix does not delete what was downloaded after the project folder was renamed.
+        Method: one link that Nix knows, one that it knows by its old path, one without a target."""
+        roots, known = self.folder / "after" / "roots", self.folder / "known"
+        for folder in (roots, known):
+            folder.mkdir(parents=True)
+        for name in ("kept", "renamed"):
+            (self.folder / name).touch()
+            (roots / name).symlink_to(self.folder / name)
+        (roots / "deleted").symlink_to(self.folder / "deleted")
+        (known / "1").symlink_to(roots / "kept")
+        (known / "2").symlink_to(self.folder / "before" / "roots" / "renamed")
+        store = downloads.NixStore(roots)
+        with unittest.mock.patch.object(downloads, "_REGISTERED", known), \
+                unittest.mock.patch.object(store, "_nix") as nix:
+            store.protect_again()
+        target, root = str(self.folder / "renamed"), str(roots / "renamed")
+        nix.assert_called_once_with("--realise", target, "--add-root", root)
+
     def test_an_interrupted_download_continues(self):
         """Goal: nothing is downloaded twice (FR-022). Method: the server breaks off twice."""
         self.handler.sent_max = 120_000

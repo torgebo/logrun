@@ -500,12 +500,17 @@ The same setup description and the same scenarios worked without changes.
     again.
   - In C04, the end came at most 1.3 seconds after the disk was back. The tool itself needed at most 0.05
     seconds of that, and the computer was saving in the rest.
-- **The prepared images do not survive a new name of the project folder.** The requester renamed it between
+- **The test systems did not survive a new name of the project folder.** The requester renamed it between
   the third and the fourth run. In a trial before the fourth, C01 failed on Ubuntu 22.04 before its machine
-  started: 25 images with additional programs contain the full path of the image they are based on.
-  - The path in these images was corrected by hand. Checksums showed that nothing after their header changed.
-  - **Not corrected yet**: the runner does not notice such images. If the folder gets a new name again,
-    deleting `target/system-tests/prepared` makes the runner prepare all images again.
+  started: 25 images with additional programs contained the full path of the image they are based on.
+  - For the remaining runs, the path in these images was corrected by hand. Checksums showed that nothing
+    after their header changed.
+  - Nix also knows the links that protect the downloads only by their full path. Its next cleaning would
+    have deleted all of them.
+  - **Correction**, after the ten runs: such an image now contains only the name of the other one, which is
+    in the same folder. At the start, the runner registers links again that Nix does not know. A copy of the
+    project with one system was renamed to try this. Before the correction, both scenarios failed and Nix
+    knew 1 of 13 links. With it, both passed without a new preparation, and Nix knew all 13.
 - **100 runs at once are too slow in emulation for the time limits of the tool**, so C07 and C30 do not
   judge these limits there (FR-013). They still check that each run is either complete or reported with one
   of the two time limits as the reason, and that no record is wrong. C30 lacked this rule and failed in its

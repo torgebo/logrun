@@ -150,8 +150,16 @@ def add_programs(system, prepared, group, files, accounts, work_folder):
         guest.shut_down()
     finally:
         guest.end()
+    _keep_only_name(guest.layer, prepared.image)
     old = f"{prepared.image.stem}-{group}-{_ANY_KEY}.*"
     return _keep(guest, prepared.facts, _programs_path(prepared, group, files), old)
+
+
+def _keep_only_name(layer, image):
+    """Without a folder in front, the emulator looks for the image next to the layer. Both are kept
+    in the same folder, so they still belong together when the project folder has a new name."""
+    words = [places.program("qemu-img"), "rebase", "-u", "-b", image.name, "-F", "qcow2"]
+    subprocess.run([*words, str(layer)], check=True)
 
 
 def _enlarge(layer):
