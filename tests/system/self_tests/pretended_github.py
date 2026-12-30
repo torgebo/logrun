@@ -1,7 +1,8 @@
 """Pretends to be `gh` with a GitHub behind it, for the tests of `release/publish`.
 
-The state is in the JSON file that `GITHUB_STATE` names: the commit of the tag, the releases, and
-how many more calls work before the connection fails."""
+The state is in the JSON file that `PRETENDED_GITHUB_STATE` names: the commit of the tag, the
+releases, and how many more calls work before the connection fails. The name has to differ from
+`GITHUB_STATE`, which the machines of GitHub use themselves."""
 
 import hashlib
 import json
@@ -9,7 +10,7 @@ import os
 import pathlib
 import sys
 
-STATE = pathlib.Path(os.environ["GITHUB_STATE"])
+STATE = pathlib.Path(os.environ["PRETENDED_GITHUB_STATE"])
 
 
 def stop(message):

@@ -119,7 +119,7 @@ class PublishTest(ReleaseTest):
         """As in the job `publish`, unless the options or variables say otherwise."""
         tag = f"v{self.version}"
         environment = {**self.on_github, "GITHUB_REF": f"refs/tags/{tag}",
-                       "GITHUB_STATE": str(self.state), "TMPDIR": str(self.folder)}
+                       "PRETENDED_GITHUB_STATE": str(self.state), "TMPDIR": str(self.folder)}
         output = self.start("publish", tag, self.files, self.results, *options, status=status,
                             **{**environment, **changed})
         self.assertFalse(self.get_state()["has_login"])
@@ -351,12 +351,12 @@ class PublishTest(ReleaseTest):
             attempt. Each case has a GitHub of its own, because they run at the same time."""
             state = self.folder / f"{json.dumps(case)}.json"
             state.write_text(json.dumps({**start, **case}))
-            self.publish("--really", status=1, GITHUB_STATE=str(state))
+            self.publish("--really", status=1, PRETENDED_GITHUB_STATE=str(state))
             interrupted = json.loads(state.read_text())["releases"]
             seen = [sorted(entry["assets"]) for entry in interrupted if not entry["draft"]]
             if not seen:
                 state.write_text(json.dumps({**start, "releases": interrupted, "next": 9}))
-                self.publish("--really", GITHUB_STATE=str(state))
+                self.publish("--really", PRETENDED_GITHUB_STATE=str(state))
             releases = json.loads(state.read_text())["releases"]
             return seen, [(sorted(entry["assets"]), entry["draft"]) for entry in releases]
 
@@ -382,4 +382,4 @@ class PublishTest(ReleaseTest):
         """Goal: a mistake in the workflow is noticed. Method: unknown options and a missing one."""
         for words in (["v0.1.0"], ["v0.1.0", "a", "b", "--realy"], ["0.1.0", "a", "b"]):
             self.assertIn("Usage: release/publish", self.start("publish", *words, status=2))
-        self.assertNotIn("GITHUB_STATE", os.environ)
+        self.assertNotIn("PRETENDED_GITHUB_STATE", os.environ)
