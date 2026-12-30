@@ -13,6 +13,8 @@
 ### Session 2026-12-30
 
 - Q: Is the project on GitHub public or private? → A: Public. Before it gets there, the private email address in all commits is replaced by a no-reply address of GitHub.
+- Q: Who connects the project to GitHub? → A: The requester. They add the remote and push themselves. Their GitHub profile and the remote are not part of this feature.
+- Q: Must the software on GitHub's machines and the packages that only tests start have fixed versions as well? → A: No, that is not possible there. Their versions are in the results instead (FR-023).
 - Q: Under which licence may others use the project? → A: MIT or Apache-2.0, at the user's choice.
 - Q: Which tests must pass on ARM before a release? → A: All tests that need no virtual machine, and the measurements of speed and memory use, on real ARM processors. In addition the system tests, for which emulation is enough.
 
@@ -164,7 +166,7 @@ A user has a problem that the developer cannot reproduce. They download the debu
 **Safety**
 
 - **FR-022**: Only the last step of a release MUST have the right to publish. All other checks MUST run without rights to change the project, and without access to secrets. This applies in particular to changes by people outside the project.
-- **FR-023**: Components of others that the checks use on GitHub MUST be fixed to an exact version that nobody can change afterwards. A new version MUST come only through a commit.
+- **FR-023**: Everything that gets into published files, and every building block that runs in a workflow on GitHub, MUST be fixed to an exact version that nobody can change afterwards. A new version MUST come only through a commit. The versions of the machine and of the programs that tests start MUST be in the results.
 - **FR-024**: Results, reports and published files MUST NOT contain secrets or private data.
 
 **Making the project available**
@@ -227,5 +229,5 @@ A user has a problem that the developer cannot reproduce. They download the debu
 
 - The constitution allows a release only if all tests have passed on every platform, and the targets for speed and memory have been measured on each of them. This feature puts that into practice and does not relax it.
 - Spec 002 says how the system tests work and what they need. Its rule about emulation (002/FR-013) has been adapted to FR-007. Spec 003 says how the program is built, and which licences go with it.
-- The requester has to create the project on GitHub, or allow it to be created, own the account, and name the no-reply address of this account.
+- The requester creates the project on GitHub, adds the remote, chooses the settings there, and pushes the commits and tags. This feature supplies everything for that as files, with instructions, and works for any account. What only GitHub can show is checked after the first push.
 - Independent of spec 005. The known limit on slow disks is part of the description of the first release if 005 has not been built by then.
