@@ -96,7 +96,7 @@ A test passed yesterday and fails today on the same commit. The developer compar
 
 ### Edge Cases
 
-- **Environment without any variable**: it is recorded as empty, which is not the same as not recorded.
+- **Environment without any variable**: its value would be empty, which is not the same as not recorded. In practice, such a run is not recorded at all, with the same warning as before: the tool learns from a variable, usually `HOME`, where the store is.
 - **Same name twice, entry without a name, or entry without an equals sign**: the system allows all of these. They are recorded as the command received them, in the same order.
 - **Shell functions that a shell passes on as variables**: they are recorded like any other variable, with all their lines.
 - **Shell variables that are not exported**: the command does not receive them, so they are not recorded.

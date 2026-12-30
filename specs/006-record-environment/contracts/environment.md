@@ -31,7 +31,8 @@ command received them:
   characters as `\u001b`. Everything else is written as it is, in UTF-8.
 - An entry without `=` has the value `null`. An entry that begins with `=` has an empty name. If a name
   occurs twice, the object contains it twice. Most programs then use the first one.
-- Without any variable, the value is `{}`.
+- Without any variable, the value would be `{}`. At present, such a run is not recorded, because the tool
+  learns from a variable, usually `HOME`, where the store is.
 
 **Otherwise a BLOB**, with the entries as they are, for example `CC=clang`, each followed by a zero byte.
 This is the format of `/proc/PID/environ` and of `env -0`. It is used only in these cases:

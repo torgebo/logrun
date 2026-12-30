@@ -19,7 +19,7 @@ and the tool never changes it. It is deleted together with its run.
 |---------------|-----|-------------|
 | Run with `--record-env` | yes | JSON object as text |
 | The same, with bytes that are not valid text, or with JSON of more than 8 MiB | yes | BLOB with the unchanged entries |
-| The same, without any variable | yes | `{}` |
+| The same, without any variable. This cannot happen at present, because the tool learns from a variable where the store is | yes | `{}` |
 | Run without the flag | no | – |
 | Recorded by an earlier version | no | – |
 | Environment was removed by the user | no | – |

@@ -192,7 +192,7 @@ whose client 3.26 cannot open the store. The other three parts are excluded ther
 | Requirements | Designed in | Checked by |
 |--------------|-------------|------------|
 | FR-001, FR-002, SC-001 | R3, R5 | `environment.rs` with at least 15 environments, C32 |
-| FR-003, FR-005 | R1, [data-model.md](./data-model.md#states) | `store_contract.rs`, `environment.rs` with an empty environment |
+| FR-003, FR-005 | R1, [data-model.md](./data-model.md#states) | `store_contract.rs` and unit tests, both also with an empty environment |
 | FR-004, FR-020, SC-005 | R4 | `limits.rs` with the largest environment, `storage_faults.rs` |
 | FR-006 | R5 | `environment.rs`: a command that cannot be started; the record is read before the command ends |
 | FR-007, SC-002 | R1, R7 | `environment.rs`: searches all files of the store for a marked value, C32 |
