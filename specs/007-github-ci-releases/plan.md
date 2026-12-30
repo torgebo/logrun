@@ -118,12 +118,15 @@ specs/007-github-ci-releases/
 Only files that are new or change:
 
 ```text
-.github/workflows/
-├── check.yml               # New: tests for every change
-└── release.yml             # New: build, test and publish; weekly without publishing
+.github/
+├── set_up                  # New: prepares a fresh machine; only runs on GitHub
+└── workflows/
+    ├── check.yml           # New: tests for every change
+    └── release.yml         # New: build, test and publish; weekly without publishing
 release/
 ├── verify                  # New: compares tag, version, change log, README and project
 ├── build                   # New: builds and packs the four files
+├── changed                 # New: whether the weekly run is needed
 └── publish                 # New: draft, comparison, publication
 tests/
 ├── check                   # New: one entry for all checks

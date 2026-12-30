@@ -79,6 +79,12 @@ Fails, with one message for each problem, if
 
 Without a tag, only the files of the project are compared with each other.
 
+## `release/changed`
+
+For the weekly run. Prints the commit of the last successful run and says whether anything has changed since.
+Status 0 means that the tests have to run, also if there was no such run or GitHub does not answer. Status 1
+means that nothing has changed.
+
 ## `release/build [DIR]`
 
 Builds all files of a release in DIR, by default `target/release-files/`, on an x86_64 computer with Nix.
