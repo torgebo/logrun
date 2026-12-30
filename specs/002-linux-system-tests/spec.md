@@ -123,7 +123,7 @@ The documentation promises that the tool runs on ARM computers (aarch64) too. Th
 - **FR-020**: Developers MUST be able to test a program file that they have already built. Each result MUST identify the tested file by its version and checksum, so that the file they pass on is known to be the one that was tested.
 - **FR-011**: The security rules that a system enables by default MUST stay enabled during the tests.
 - **FR-012**: The tests MUST cover aarch64 on at least two of the supported systems: one with musl, and one with glibc that offers memory pages of 64 KiB (C24). They MUST run by emulation on an x86_64 computer and without emulation on an ARM computer.
-- **FR-013**: Emulated results MUST be marked as such. Speed and time limits of spec 001 MUST NOT be judged in emulation. An emulated run does not replace the run on a real ARM computer that the constitution requires before a release.
+- **FR-013**: Emulated results MUST be marked as such. Speed and time limits of spec 001 MUST NOT be judged in emulation. Before a release for aarch64, all tests that need no virtual machine have to pass on a real ARM processor, and speed and memory use have to be measured there. For the scenarios of this specification, an emulated run is then enough ([spec 007](../007-github-ci-releases/spec.md), FR-007).
 - **FR-021**: The documentation of the tool MUST name the systems and versions on which it is tested.
 
 | Distribution | Oldest maintained | Newest | What it adds |
