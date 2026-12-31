@@ -7,27 +7,33 @@ use crate::limits;
 use std::os::fd::RawFd;
 use std::sync::atomic::{AtomicI32, Ordering};
 
-/// Signals that reach the main loop as events. All others keep their default action.
-const HANDLED: [i32; 15] = [
-    libc::SIGCHLD,
-    libc::SIGWINCH,
-    libc::SIGPIPE,
-    // Sent when a file gets larger than `ulimit -f` allows. The write fails as well.
-    libc::SIGXFSZ,
-    libc::SIGHUP,
-    libc::SIGINT,
-    libc::SIGQUIT,
-    libc::SIGTERM,
-    libc::SIGUSR1,
-    libc::SIGUSR2,
-    libc::SIGALRM,
-    libc::SIGTSTP,
-    libc::SIGTTIN,
-    libc::SIGTTOU,
-    libc::SIGCONT,
+/// Signals that the kernel raises when a program makes a mistake. They stay blocked and are read
+/// from a descriptor. If the tool makes such a mistake, the kernel then ends it at once, as without
+/// a handler. If another process sends one, it waits to be read and is passed on.
+const FAULTS: [i32; 7] = [
+    libc::SIGILL,
+    libc::SIGTRAP,
+    libc::SIGABRT,
+    libc::SIGBUS,
+    libc::SIGFPE,
+    libc::SIGSEGV,
+    libc::SIGSYS,
 ];
 
+/// Signals for which the C library refuses to install a handler, because it keeps them for itself.
+const RESERVED: [i32; 3] = [32, 33, 34];
+
+/// Signals that no program can receive.
+const UNCATCHABLE: [i32; 2] = [libc::SIGKILL, libc::SIGSTOP];
+const SIGNAL_MAX: i32 = 64;
+
+/// What the handler writes: number, reason and sender.
 const RECORD_SIZE: usize = 12;
+const RECORD_FIELDS: [usize; 3] = [0, 4, 8];
+
+/// What the kernel writes for a blocked signal, and where it puts number, reason and sender.
+const BLOCKED_RECORD_SIZE: usize = size_of::<libc::signalfd_siginfo>();
+const BLOCKED_RECORD_FIELDS: [usize; 3] = [0, 8, 12];
 
 /// Writing end of the event pipe, for the handler. -1 while there is none.
 static EVENTS: AtomicI32 = AtomicI32::new(-1);
@@ -36,7 +42,8 @@ static EVENTS: AtomicI32 = AtomicI32::new(-1);
 pub enum Sender {
     /// The kernel, for example because of a key press at the terminal.
     System,
-    /// The process with this ID.
+    /// The process with this ID. The number is 0 if the process is outside the container, where the
+    /// tool cannot see it. The kernel has the same number, so only the reason tells them apart.
     Process(i32),
 }
 
@@ -47,23 +54,62 @@ pub struct SignalEvent {
 }
 
 impl SignalEvent {
-    /// Whether the command has this signal already. The kernel sends signals of the terminal to
-    /// all programs in the foreground, and the command need not be told what it sent itself.
+    /// Puts together what the kernel has reported about a signal.
+    fn new(number: i32, reason: i32, process: i32) -> Self {
+        assert!(number > 0);
+        assert!(number <= SIGNAL_MAX);
+        // A signal of the kernel has other contents where the number of the process would be.
+        let is_system = system::is_from_kernel(reason);
+        let sender = if is_system { Sender::System } else { Sender::Process(process) };
+        Self { number, sender }
+    }
+
+    /// Whether the command has this signal already, or it is about the tool alone. The kernel sends
+    /// signals of the terminal to all programs in the foreground, and the command need not be told
+    /// what it sent itself.
     #[must_use]
     pub fn has_reached(&self, command: i32) -> bool {
         assert!(self.number > 0);
         assert!(command > 0);
+        let own = std::process::id().cast_signed();
         match (self.sender, self.number) {
-            (Sender::Process(process), _) => process == command,
+            (Sender::Process(process), _) if process == command => true,
+            // The first comes from writing to a closed pipe, which the command notices by itself.
+            // The second is the news of a window size, which the tool sends to the whole group.
+            (Sender::Process(process), libc::SIGPIPE | libc::SIGWINCH) => process == own,
+            (Sender::Process(_), _) => false,
             // When a window is closed, only the leader of the session is told, and the shell that
             // usually is the leader tells the others.
             (Sender::System, libc::SIGHUP) => !is_session_leader(),
             (Sender::System, libc::SIGINT | libc::SIGQUIT) => true,
             (Sender::System, libc::SIGTSTP | libc::SIGTTIN | libc::SIGTTOU) => true,
+            // The first is about the tool's own child.
+            (Sender::System, libc::SIGCHLD | libc::SIGCONT | libc::SIGWINCH) => true,
             // For example a timer that was set before the tool was started.
             (Sender::System, _) => false,
         }
     }
+
+    /// Whether the signal reports a mistake of the tool itself.
+    #[must_use]
+    pub fn is_own_fault(&self) -> bool {
+        assert!(self.number > 0);
+        let own = std::process::id().cast_signed();
+        assert!(own > 0);
+        let is_own = [Sender::System, Sender::Process(own)].contains(&self.sender);
+        FAULTS.contains(&self.number) && is_own
+    }
+}
+
+/// Reads number, reason and sender from the places where they are in a record.
+fn event_in(record: &[u8], fields: [usize; 3]) -> SignalEvent {
+    assert!(record.len() >= RECORD_SIZE);
+    assert!(fields.is_sorted());
+    let [number, reason, process] = fields.map(|start| {
+        let bytes = [record[start], record[start + 1], record[start + 2], record[start + 3]];
+        i32::from_ne_bytes(bytes)
+    });
+    SignalEvent::new(number, reason, process)
 }
 
 /// Whether the terminal or service started the tool directly, without a shell in between.
@@ -106,54 +152,70 @@ extern "C" fn handle(
     }
 }
 
+/// Every signal that a program can receive belongs to one of two groups. Most are handled: the
+/// handler writes them into a pipe. The others stay blocked and are read from a descriptor. These
+/// are the faults, and signals that were ignored when the tool started: their action must stay as
+/// it is for the command, which may expect them nevertheless.
 pub struct Signals {
     reader: Descriptor,
     /// Kept open for the handler.
     _writer: Descriptor,
     /// Signals that were blocked when the tool started. Bit `n - 1` stands for signal `n`.
     original_mask: u64,
-    original_actions: [libc::sigaction; HANDLED.len()],
+    /// Signals that were ignored when the tool started. All others had their default action,
+    /// because a program starts without handlers.
+    ignored: u64,
+    /// Delivers the signals that stay blocked.
+    blocked_reader: Descriptor,
+    blocked: u64,
 }
 
 impl Signals {
-    /// Starts receiving signals. Those that were ignored when the tool started stay ignored, except
-    /// for SIGCHLD, without which the end of the command would go unnoticed.
+    /// Starts receiving signals. The end of the command would go unnoticed without SIGCHLD, so that
+    /// is handled even if it was ignored.
     ///
     /// # Errors
     ///
-    /// Fails if there are no free descriptors.
+    /// Fails if there are no free descriptors. Nothing has changed then.
     pub fn install() -> Result<Self, SystemError> {
         assert_eq!(EVENTS.load(Ordering::SeqCst), -1, "signals are installed once");
         let (reader, writer) = pipe()?;
         reader.set_nonblocking()?;
         writer.set_nonblocking()?;
+        let ignored = ignored_signals();
+        let blocked = (ignored | mask_of(&FAULTS)) & !mask_of(&[libc::SIGCHLD]);
+        let blocked_reader = system::signal_descriptor(blocked)?;
         EVENTS.store(writer.number(), Ordering::SeqCst);
         // Read before the first handler is installed, because musl then unblocks 33 and 34.
         let original_mask = system::change_signal_mask(libc::SIG_BLOCK, 0);
-        let mut original_actions = [default_action(); HANDLED.len()];
-        for (index, signal) in HANDLED.into_iter().enumerate() {
-            let original = replace_action(signal, None)?;
-            original_actions[index] = original;
-            let is_ignored = original.sa_sigaction == libc::SIG_IGN;
-            let is_wanted = !is_ignored || signal == libc::SIGCHLD;
-            if is_wanted {
-                replace_action(signal, Some(&queueing_action()))?;
-            }
+        handle_signal(libc::SIGCHLD);
+        let mut handled = mask_of(&[libc::SIGCHLD]);
+        for signal in catchable().filter(|signal| blocked & mask_of(&[*signal]) == 0) {
+            handle_signal(signal);
+            handled |= mask_of(&[signal]);
         }
-        // A signal that is blocked here would never be passed on. The command still starts with
-        // the original mask and finds the signal blocked.
-        system::change_signal_mask(libc::SIG_UNBLOCK, mask_of(&HANDLED));
-        assert!(reader.number() != writer.number());
-        assert_eq!(EVENTS.load(Ordering::SeqCst), writer.number());
-        Ok(Self { reader, _writer: writer, original_mask, original_actions })
+        assert_eq!(handled & blocked, 0, "no signal is in both groups");
+        assert_eq!(handled | blocked, !mask_of(&UNCATCHABLE), "every signal is in one group");
+        // A handled signal that is blocked here would never be passed on. The command still starts
+        // with the original mask and finds the signal blocked.
+        system::change_signal_mask(libc::SIG_SETMASK, blocked);
+        Ok(Self { reader, _writer: writer, original_mask, ignored, blocked_reader, blocked })
     }
 
-    /// The descriptor that becomes readable when a signal arrives.
+    /// Blocks the signals that are read once more. When it starts a program, the C library unblocks
+    /// those that it keeps for itself, and they would be lost if they are ignored.
+    pub fn repeat_mask(&self) {
+        let previous = system::change_signal_mask(libc::SIG_SETMASK, self.blocked);
+        assert_eq!(previous & !self.blocked, 0, "no other signal was blocked");
+        assert_eq!((previous ^ self.blocked) & !mask_of(&RESERVED), 0);
+    }
+
+    /// The descriptors that become readable when a signal arrives.
     #[must_use]
-    pub fn number(&self) -> RawFd {
+    pub fn numbers(&self) -> [RawFd; 2] {
         assert!(self.reader.number() > 2);
         assert!(EVENTS.load(Ordering::Relaxed) >= 0);
-        self.reader.number()
+        [self.reader.number(), self.blocked_reader.number()]
     }
 
     /// The signals that were blocked when the tool started, for starting the command.
@@ -164,46 +226,75 @@ impl Signals {
         system::signal_set(self.original_mask)
     }
 
+    /// Whether a signal was ignored when the tool started.
+    #[must_use]
+    pub fn was_ignored(&self, signal: i32) -> bool {
+        assert!(signal != libc::SIGKILL, "nobody can ignore this signal");
+        assert!(signal != libc::SIGSTOP, "nobody can ignore this signal");
+        self.ignored & mask_of(&[signal]) != 0
+    }
+
     /// The next signal, if there is one.
     ///
     /// # Errors
     ///
-    /// Fails if the event pipe cannot be read.
+    /// Fails if a descriptor cannot be read.
     pub fn next(&self) -> Result<Option<SignalEvent>, SystemError> {
+        const { assert!(RECORD_SIZE as u64 <= system::PIPE_WRITE_SIZE_BYTES_ATOMIC) };
         let mut record = [0_u8; RECORD_SIZE];
-        let length = match read(self.reader.number(), &mut record)? {
-            ReadOutcome::Data(length) => length,
-            ReadOutcome::WouldBlock => return Ok(None),
-            ReadOutcome::End => 0,
-        };
-        assert_eq!(length, limits::size(RECORD_SIZE), "records are read whole");
-        assert!(length <= system::PIPE_WRITE_SIZE_BYTES_ATOMIC, "records are written whole");
-        let field = |start: usize| {
-            let bytes = [record[start], record[start + 1], record[start + 2], record[start + 3]];
-            i32::from_ne_bytes(bytes)
-        };
-        let is_system = system::is_from_kernel(field(4)) || field(8) == 0;
-        let sender = if is_system { Sender::System } else { Sender::Process(field(8)) };
-        assert!(HANDLED.contains(&field(0)));
-        Ok(Some(SignalEvent { number: field(0), sender }))
+        if is_filled(self.reader.number(), &mut record)? {
+            return Ok(Some(event_in(&record, RECORD_FIELDS)));
+        }
+        let mut record = [0_u8; BLOCKED_RECORD_SIZE];
+        if is_filled(self.blocked_reader.number(), &mut record)? {
+            let event = event_in(&record, BLOCKED_RECORD_FIELDS);
+            assert!(self.blocked & mask_of(&[event.number]) != 0, "only these are read");
+            return Ok(Some(event));
+        }
+        Ok(None)
     }
 
     /// Puts everything back as it was when the tool started, before another program replaces it.
-    ///
-    /// # Errors
-    ///
-    /// Fails if the system refuses an action, which is a fault of the tool.
-    pub fn restore(self) -> Result<(), SystemError> {
+    pub fn restore(self) {
         assert_eq!(EVENTS.load(Ordering::SeqCst), self._writer.number());
-        for (index, signal) in HANDLED.into_iter().enumerate() {
-            replace_action(signal, Some(&self.original_actions[index]))?;
+        for signal in catchable() {
+            let was_ignored = self.was_ignored(signal);
+            let action =
+                if was_ignored { &system::IGNORING_ACTION } else { &system::DEFAULT_ACTION };
+            system::set_signal_action(signal, action);
         }
         system::change_signal_mask(libc::SIG_SETMASK, self.original_mask);
         let previous = EVENTS.swap(-1, Ordering::SeqCst);
         assert_eq!(previous, self._writer.number());
-        assert_eq!(self.original_actions.len(), HANDLED.len());
-        Ok(())
+        assert_eq!(ignored_signals(), self.ignored);
     }
+}
+
+/// Reads one record, if there is one.
+fn is_filled(descriptor: RawFd, record: &mut [u8]) -> Result<bool, SystemError> {
+    let length = match read(descriptor, record)? {
+        ReadOutcome::Data(length) => length,
+        ReadOutcome::WouldBlock => return Ok(false),
+        ReadOutcome::End => 0,
+    };
+    assert_eq!(length, limits::size(record.len()), "records are read whole");
+    Ok(true)
+}
+
+/// All signals that a program can receive.
+fn catchable() -> impl Iterator<Item = i32> {
+    assert!(UNCATCHABLE.contains(&libc::SIGKILL));
+    assert!(UNCATCHABLE.contains(&libc::SIGSTOP));
+    (1..=SIGNAL_MAX).filter(|signal| !UNCATCHABLE.contains(signal))
+}
+
+/// The mask of the signals that are ignored at the moment.
+fn ignored_signals() -> u64 {
+    let is_ignored = |signal: &i32| system::signal_action(*signal)[0] == system::IGNORING_ACTION[0];
+    let ignored = catchable().filter(is_ignored).fold(0, |mask, signal| mask | mask_of(&[signal]));
+    assert_eq!(ignored & mask_of(&UNCATCHABLE), 0);
+    assert!(ignored.count_ones() < SIGNAL_MAX.unsigned_abs());
+    ignored
 }
 
 impl Drop for Signals {
@@ -215,58 +306,52 @@ impl Drop for Signals {
     }
 }
 
-fn default_action() -> libc::sigaction {
-    // SAFETY: zeros stand for the default action with an empty mask and no flags.
-    let action: libc::sigaction = unsafe { std::mem::zeroed() };
-    assert_eq!(action.sa_sigaction, libc::SIG_DFL);
-    assert_eq!(action.sa_flags, 0);
-    action
-}
-
 fn queueing_action() -> libc::sigaction {
-    let mut action = default_action();
+    // SAFETY: zeros stand for the default action with an empty mask and no flags.
+    let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
     let handler: extern "C" fn(libc::c_int, *mut libc::siginfo_t, *mut libc::c_void) = handle;
     action.sa_sigaction = handler as *const () as libc::sighandler_t;
     // Stopping and continuing of the command are reported too, because SA_NOCLDSTOP is not set.
     action.sa_flags = libc::SA_SIGINFO | libc::SA_RESTART;
+    // If several signals wait, the kernel would start one handler inside the other, and the last
+    // one would write first.
+    action.sa_mask = system::signal_set(u64::MAX);
     assert_ne!(action.sa_sigaction, libc::SIG_DFL);
     assert_ne!(action.sa_sigaction, libc::SIG_IGN);
     action
 }
 
-/// Sets the action of a signal, or only asks for it. Returns the previous one.
-fn replace_action(
-    signal: i32,
-    action: Option<&libc::sigaction>,
-) -> Result<libc::sigaction, SystemError> {
-    assert!(signal > 0);
-    assert!(signal != libc::SIGKILL, "nobody can change what this signal does");
-    assert!(signal != libc::SIGSTOP, "nobody can change what this signal does");
-    let mut previous = default_action();
-    let action = action.map_or(std::ptr::null(), std::ptr::from_ref);
-    // SAFETY: both structures are valid, and the handler only uses functions that are allowed.
-    let result = call(Call::Control, || unsafe {
-        libc::sigaction(signal, action, &raw mut previous) as isize
-    })?;
-    assert_eq!(result, 0);
-    Ok(previous)
+/// Lets the handler receive a signal. The C library has to know about it: it resets such signals in
+/// a new process before that becomes the command, which could lose one otherwise.
+fn handle_signal(signal: i32) {
+    assert!(signal != libc::SIGKILL, "nobody can receive this signal");
+    assert!(signal != libc::SIGSTOP, "nobody can receive this signal");
+    if RESERVED.contains(&signal) {
+        // The kernel has the finished action of another signal, with the code to return from the
+        // handler that depends on the kind of processor.
+        system::set_signal_action(signal, &system::signal_action(libc::SIGCHLD));
+        return;
+    }
+    let action = queueing_action();
+    // SAFETY: the structure is valid, and the handler only uses functions that are allowed.
+    let result = unsafe { libc::sigaction(signal, &raw const action, std::ptr::null_mut()) };
+    assert_eq!(result, 0, "the signal and its action are valid");
 }
 
 /// The mask that contains the given signals.
-fn mask_of(signals: &[i32]) -> u64 {
+pub(super) fn mask_of(signals: &[i32]) -> u64 {
     assert!(!signals.is_empty());
     let mut mask = 0;
     for signal in signals {
         assert!(*signal > 0);
-        assert!(*signal <= 64);
+        assert!(*signal <= SIGNAL_MAX);
         mask |= 1_u64 << (signal - 1);
     }
     mask
 }
 
-/// Runs an action with all signals blocked. A thread started by it never receives a signal. This
-/// includes the signals with which C libraries reach every thread. They need them only to change
-/// the user of a program and to cancel threads, which the tool never does.
+/// Runs an action with all signals blocked. A process or thread started by it begins like that. The
+/// C library still unblocks 33 and 34 in a new thread, so that has to call `block_all` itself.
 pub fn with_all_blocked<T>(action: impl FnOnce() -> T) -> T {
     let original = system::change_signal_mask(libc::SIG_SETMASK, u64::MAX);
     let outcome = action();
@@ -284,14 +369,29 @@ pub fn with_all_blocked<T>(action: impl FnOnce() -> T) -> T {
 pub fn stop_by(signal: i32) -> Result<(), SystemError> {
     let stops = [libc::SIGSTOP, libc::SIGTSTP, libc::SIGTTIN, libc::SIGTTOU];
     assert!(stops.contains(&signal), "the signal stops programs");
-    if signal == libc::SIGSTOP {
-        return raise(signal);
+    // Whoever continues the tool has not sent a message to the command, so SIGCONT gets its default
+    // action too. The caller finds out whether the command still has to be continued.
+    let pair = [libc::SIGCONT, signal];
+    let changed = if signal == libc::SIGSTOP { &pair[..1] } else { &pair[..] };
+    let previous = pair.map(system::signal_action);
+    for signal in changed {
+        system::set_signal_action(*signal, &system::DEFAULT_ACTION);
     }
-    let previous = replace_action(signal, Some(&default_action()))?;
-    raise(signal)?;
-    let replaced = replace_action(signal, Some(&previous))?;
-    assert_eq!(replaced.sa_sigaction, libc::SIG_DFL);
-    Ok(())
+    // They are blocked if they were ignored when the tool started.
+    let mask = system::change_signal_mask(libc::SIG_UNBLOCK, mask_of(changed));
+    let result = raise(signal);
+    system::change_signal_mask(libc::SIG_SETMASK, mask);
+    for (signal, action) in changed.iter().zip(&previous) {
+        system::set_signal_action(*signal, action);
+    }
+    result
+}
+
+/// Keeps all signals from the calling thread, so that only the main thread receives them.
+pub fn block_all() {
+    system::change_signal_mask(libc::SIG_SETMASK, u64::MAX);
+    let blocked = system::change_signal_mask(libc::SIG_BLOCK, 0);
+    assert_eq!(blocked, !mask_of(&UNCATCHABLE));
 }
 
 /// Ends the tool as a signal ended the command, without leaving a crash dump (FR-004). Returns
@@ -304,8 +404,7 @@ pub fn end_by(signal: i32) {
         // A crash dump that was not asked for is better than hiding how the command ended.
     }
     if signal != libc::SIGKILL {
-        // An error means that the signal cannot be received, and the caller deals with that.
-        let _ = system::reset_signal_action(signal);
+        system::set_signal_action(signal, &system::DEFAULT_ACTION);
         system::change_signal_mask(libc::SIG_UNBLOCK, mask_of(&[signal]));
     }
     let _ = raise(signal);
@@ -321,18 +420,26 @@ fn raise(signal: i32) -> Result<(), SystemError> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
+    /// Actions belong to the whole process, so tests that change them take turns.
+    pub fn tests_of_actions() -> MutexGuard<'static, ()> {
+        static TURN: Mutex<()> = Mutex::new(());
+        TURN.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 
     /// Goal: signals of processes are queued with their sender, ignored ones stay ignored, and
     /// everything can be put back. Method: ignore one signal, send two to this process, and
     /// compare actions before and after. This is one test because signals belong to the process.
     #[test]
     fn signals_become_events() {
-        let mut ignore = default_action();
-        ignore.sa_sigaction = libc::SIG_IGN;
-        let original = replace_action(libc::SIGUSR2, Some(&ignore)).unwrap();
+        let _guard = tests_of_actions();
+        system::set_signal_action(libc::SIGUSR2, &system::IGNORING_ACTION);
         let signals = Signals::install().unwrap();
+        assert!(signals.was_ignored(libc::SIGUSR2));
+        assert!(!signals.was_ignored(libc::SIGUSR1));
         // SAFETY: the calls take only integers.
         unsafe {
             libc::kill(libc::getpid(), libc::SIGUSR2);
@@ -351,11 +458,10 @@ mod tests {
         assert_eq!(event, Some(expected));
         assert!(expected.has_reached(own));
         assert!(!expected.has_reached(own + 1));
-        signals.restore().unwrap();
-        let after = replace_action(libc::SIGUSR1, None).unwrap();
-        assert_eq!(after.sa_sigaction, libc::SIG_DFL);
-        let ignored = replace_action(libc::SIGUSR2, Some(&original)).unwrap();
-        assert_eq!(ignored.sa_sigaction, libc::SIG_IGN);
+        signals.restore();
+        assert_eq!(system::signal_action(libc::SIGUSR1)[0], system::DEFAULT_ACTION[0]);
+        assert_eq!(system::signal_action(libc::SIGUSR2)[0], system::IGNORING_ACTION[0]);
+        system::set_signal_action(libc::SIGUSR2, &system::DEFAULT_ACTION);
     }
 
     /// Goal: signals from the terminal are not passed on a second time. Method: ask about events
@@ -368,5 +474,32 @@ mod tests {
         assert!(!from_timer.has_reached(7));
         let from_process = SignalEvent { number: libc::SIGINT, sender: Sender::Process(8) };
         assert!(!from_process.has_reached(7));
+    }
+
+    /// Goal: 008/FR-002: only the reason tells the kernel from a process. A process outside the
+    /// container has the number 0, like the kernel. Method: combine reasons, senders and signals.
+    #[test]
+    fn unseen_processes_are_not_the_system() {
+        let command = 7;
+        for signal in [libc::SIGINT, libc::SIGHUP, libc::SIGTSTP, libc::SIGALRM] {
+            for reason in [libc::SI_USER, libc::SI_QUEUE, libc::SI_TKILL] {
+                for process in [0, 8, command, std::process::id().cast_signed()] {
+                    let event = SignalEvent::new(signal, reason, process);
+                    assert_eq!(event.sender, Sender::Process(process), "{signal} {reason}");
+                    assert_eq!(event.has_reached(command), process == command);
+                }
+            }
+            let event = SignalEvent::new(signal, libc::SI_KERNEL, 0);
+            assert_eq!(event.sender, Sender::System);
+        }
+        assert!(SignalEvent::new(libc::SIGINT, libc::SI_KERNEL, 0).has_reached(command));
+        let own = std::process::id().cast_signed();
+        for (signal, is_news) in [(libc::SIGWINCH, true), (libc::SIGPIPE, true), (40, false)] {
+            let from = |process: i32| SignalEvent::new(signal, libc::SI_USER, process);
+            assert_eq!(from(own).has_reached(command), is_news, "{signal}");
+            assert!(!from(0).has_reached(command));
+            assert!(!from(8).has_reached(command));
+        }
+        assert!(!SignalEvent::new(libc::SIGALRM, libc::SI_KERNEL, 0).has_reached(command));
     }
 }

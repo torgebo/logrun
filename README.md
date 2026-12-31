@@ -392,6 +392,7 @@ These three can be changed with the settings above. The following are fixed:
 | Runs deleted, or skipped because they are in progress, after one run | 10,000 each | The next run continues. |
 | Output still accepted when the wait for background processes ends | 1 MiB per stream | The rest is neither forwarded nor recorded. |
 | Check for changed terminal modes and window size | Every 50 ms, only at a terminal | Changes are copied. The command is told about a new size once it has not changed for that long. |
+| Time in which a WINCH from another process counts as a repetition of the news about a window size | 150 ms after the system's own, only in the foreground of a terminal | It is passed on as a signal of its own. |
 | Keys passed to a program that reads them from its stderr terminal | 1 KiB at a time, after 20 ms | The rest follows. The program gets the first chance to read them from stdin. |
 | Write to a terminal that cannot be opened a second time | 256 bytes | The rest follows once the terminal is ready. |
 | Message on stderr | 1 KiB, waiting at most 1 second | It is cut, or dropped if stderr stays blocked. |
@@ -406,7 +407,16 @@ These three can be changed with the settings above. The following are fixed:
 
 - With `2>&1` or at a terminal, the order between stdout and stderr can differ slightly from a
   direct run.
-- A signal sent to the whole process group by another process can reach the command twice.
+- A signal sent to the whole process group by another process reaches the command twice: directly
+  and through the tool. The second one can interrupt a command that is already cleaning up.
+  `timeout` and, in an interactive shell, `kill %1` do this. Use `timeout --foreground`, or send the
+  signal to the tool alone with `kill PID`.
+- The command sees the tool as the sender of a signal that was passed on. Data that a program has
+  attached to a signal is not passed on.
+- In an interactive shell, `logrun` waits for a command that moves to a session of its own, such as
+  `setsid`, and Ctrl-C does not reach that command.
+- A command that signals its process group by its own process ID, as in `kill -TERM -$$`, finds no
+  such group, because the tool leads it. `kill -TERM 0` works.
 - If SIGCHLD is ignored when the tool starts, the command finds it at its default setting instead.
 - If a background process keeps the command's output open, the tool waits for it, as a pipe would.
   Set `LOGRUN_OUTPUT_WAIT_MS_MAX` or send a signal to end that. A second signal also stops waiting

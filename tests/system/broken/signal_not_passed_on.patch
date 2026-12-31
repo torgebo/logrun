@@ -6,12 +6,12 @@ Requirement: 001/FR-006
 
 --- a/src/run.rs
 +++ b/src/run.rs
-@@ -646,7 +646,7 @@
-                 }
-             }
-             (_, Some(child)) => {
--                if !event.has_reached(child.id()) {
-+                if event.number != libc::SIGTERM && !event.has_reached(child.id()) {
-                     ignore_unreachable(child.send(event.number));
-                 }
-             }
+@@ -709,7 +709,7 @@
+             libc::SIGWINCH if self.is_size_known() => true,
+             _ => event.has_reached(child.id()),
+         };
+-        if !is_known {
++        if event.number != libc::SIGTERM && !is_known {
+             ignore_unreachable(child.send(event.number));
+         }
+     }

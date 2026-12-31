@@ -175,6 +175,7 @@ pub mod fault {
         Checkpoint,
         Commit,
         Control,
+        Crash,
         Directory,
         Fork,
         Link,
@@ -184,11 +185,13 @@ pub mod fault {
         Poll,
         Read,
         Rule,
+        Signals,
         Spawn,
         Step,
         Sync,
         Terminal,
         Thread,
+        Wait,
         Write,
     }
 
@@ -206,6 +209,17 @@ pub mod fault {
 
     #[cfg(feature = "fault_injection")]
     pub use injected::{check, initialize};
+
+    /// Makes the mistake that a test asks for: reads from an address where there is no memory.
+    pub fn check_injected_crash() {
+        if check(Call::Crash).is_err() {
+            const { assert!(cfg!(target_pointer_width = "64")) };
+            let nowhere = std::ptr::without_provenance::<u8>(8);
+            // SAFETY: only a test asks for this, and it expects that the system ends the tool.
+            unsafe { nowhere.read_volatile() };
+            assert!(nowhere.is_null(), "the system has ended the tool");
+        }
+    }
 
     /// Reads faults such as `commit:2:13,sync:1+:5`: the kind of call, which call fails (`+` for
     /// all later ones too) and the error code.
@@ -243,6 +257,7 @@ pub mod fault {
                 "checkpoint" => Call::Checkpoint,
                 "commit" => Call::Commit,
                 "control" => Call::Control,
+                "crash" => Call::Crash,
                 "directory" => Call::Directory,
                 "fork" => Call::Fork,
                 "link" => Call::Link,
@@ -252,11 +267,13 @@ pub mod fault {
                 "poll" => Call::Poll,
                 "read" => Call::Read,
                 "rule" => Call::Rule,
+                "signals" => Call::Signals,
                 "spawn" => Call::Spawn,
                 "step" => Call::Step,
                 "sync" => Call::Sync,
                 "terminal" => Call::Terminal,
                 "thread" => Call::Thread,
+                "wait" => Call::Wait,
                 "write" => Call::Write,
                 _ => panic!("unknown fault {name}"),
             }

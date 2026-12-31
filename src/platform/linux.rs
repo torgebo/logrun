@@ -291,25 +291,64 @@ pub(super) fn change_signal_mask(operation: c_int, mask: u64) -> u64 {
     previous
 }
 
-/// Gives a signal its default action. This calls the kernel directly for the same reason.
-pub(super) fn reset_signal_action(signal: c_int) -> Result<(), SystemError> {
+/// The kernel's structure for the action of a signal, on both supported architectures: handler,
+/// flags, restorer and mask. Zeros stand for the default action.
+pub(super) type SignalAction = [u64; 4];
+
+pub(super) const DEFAULT_ACTION: SignalAction = [libc::SIG_DFL as u64, 0, 0, 0];
+pub(super) const IGNORING_ACTION: SignalAction = [libc::SIG_IGN as u64, 0, 0, 0];
+
+/// What a signal does at the moment. This calls the kernel directly for the same reason.
+pub(super) fn signal_action(signal: c_int) -> SignalAction {
     assert!(signal > 0);
     assert!(signal <= 64);
-    // The kernel's structure on both supported architectures: handler, flags, restorer and mask.
-    // Zeros stand for the default action.
-    let action = [0_u64; 4];
+    let mut action = DEFAULT_ACTION;
+    // SAFETY: the structure is writable, and a new action is not given.
+    let result = unsafe {
+        libc::syscall(
+            libc::SYS_rt_sigaction,
+            signal,
+            std::ptr::null::<u64>(),
+            action.as_mut_ptr(),
+            SIGNAL_SET_SIZE_BYTES,
+        )
+    };
+    assert_eq!(result, 0, "the signal exists");
+    action
+}
+
+/// Changes what a signal does. The action is a constant or one that the kernel has returned.
+pub(super) fn set_signal_action(signal: c_int, action: &SignalAction) {
+    assert!(signal > 0);
+    assert!(signal <= 64);
+    assert!(signal != libc::SIGKILL, "nobody can change what this signal does");
+    assert!(signal != libc::SIGSTOP, "nobody can change what this signal does");
     // SAFETY: the structure is valid for reading, and the previous action is not asked for.
-    let result = call(Call::Control, || unsafe {
+    let result = unsafe {
         libc::syscall(
             libc::SYS_rt_sigaction,
             signal,
             action.as_ptr(),
             std::ptr::null_mut::<u64>(),
             SIGNAL_SET_SIZE_BYTES,
-        ) as isize
+        )
+    };
+    assert_eq!(result, 0, "the signal and its action are valid");
+}
+
+/// A descriptor from which signals can be read that this thread blocks. This works for ignored ones
+/// too.
+pub(super) fn signal_descriptor(mask: u64) -> Result<Descriptor, SystemError> {
+    assert!(mask != 0, "there is something to read");
+    let flags = libc::SFD_CLOEXEC | libc::SFD_NONBLOCK;
+    // SAFETY: the mask is valid and has the size that is passed.
+    let result = call(Call::Signals, || unsafe {
+        let mask = &raw const mask;
+        libc::syscall(libc::SYS_signalfd4, -1, mask, SIGNAL_SET_SIZE_BYTES, flags) as isize
     })?;
-    assert_eq!(result, 0);
-    Ok(())
+    let descriptor = Descriptor::from_result(result);
+    assert!(descriptor.number() > libc::STDERR_FILENO, "the standard streams are in use");
+    Ok(descriptor)
 }
 
 /// A signal mask in the form that the C library expects. It can hold the reserved signals too, but
@@ -491,6 +530,8 @@ pub(super) fn error_number() -> *mut c_int {
 mod tests {
     use super::super::terminal::PseudoTerminal;
     use super::*;
+    use crate::platform::descriptors::{ReadOutcome, read};
+    use crate::platform::signals::tests::tests_of_actions;
 
     /// Goal: signal names match the numbers of this system. Method: compare the ends of the table
     /// and the signals that differ between systems. The real-time signals are given as the kernel's
@@ -535,25 +576,47 @@ mod tests {
         assert_eq!(change_signal_mask(libc::SIG_SETMASK, original), original & !RESERVED);
     }
 
-    /// Goal: a reserved signal gets its default action back. Method: let this process ignore signal
-    /// 34, reset it, and ask the kernel both times.
+    /// Goal: the action of a reserved signal can be read, set and reset. Method: let this process
+    /// ignore signal 34 and reset it, and compare with what the kernel says elsewhere.
     #[test]
-    fn reserved_signals_can_be_reset() {
+    fn reserved_signals_can_be_ignored_and_reset() {
+        let _guard = tests_of_actions();
         let is_ignored = || {
             let status = std::fs::read_to_string("/proc/self/status").unwrap();
             let line = status.lines().find_map(|line| line.strip_prefix("SigIgn:")).unwrap();
             u64::from_str_radix(line.trim(), 16).unwrap() & 1 << 33 != 0
         };
-        let ignore = [libc::SIG_IGN as u64, 0, 0, 0];
-        let previous = std::ptr::null_mut::<u64>();
-        let size = SIGNAL_SET_SIZE_BYTES;
-        // SAFETY: the structure is valid for reading, and the previous action is not asked for.
-        let result =
-            unsafe { libc::syscall(libc::SYS_rt_sigaction, 34, ignore.as_ptr(), previous, size) };
-        assert_eq!(result, 0);
+        set_signal_action(34, &IGNORING_ACTION);
+        assert_eq!(signal_action(34), IGNORING_ACTION);
         assert!(is_ignored());
-        reset_signal_action(34).unwrap();
+        set_signal_action(34, &DEFAULT_ACTION);
+        assert_eq!(signal_action(34), DEFAULT_ACTION);
         assert!(!is_ignored());
+    }
+
+    /// Goal: blocked signals can be read with number, reason and sender, also if they are ignored.
+    /// Method: block two that no other test uses, ignore one, and send both to this thread.
+    #[test]
+    fn blocked_signals_can_be_read() {
+        let _guard = tests_of_actions();
+        let mask = 1_u64 << (40 - 1) | 1 << (41 - 1);
+        let original = change_signal_mask(libc::SIG_BLOCK, mask);
+        set_signal_action(41, &IGNORING_ACTION);
+        let descriptor = signal_descriptor(mask).unwrap();
+        let mut record = [0; size_of::<libc::signalfd_siginfo>()];
+        assert_eq!(read(descriptor.number(), &mut record), Ok(ReadOutcome::WouldBlock));
+        for signal in [40, 41] {
+            // SAFETY: the call takes only integers.
+            assert_eq!(unsafe { libc::raise(signal) }, 0);
+            let length = record.len() as u64;
+            assert_eq!(read(descriptor.number(), &mut record), Ok(ReadOutcome::Data(length)));
+            let field =
+                |start: usize| i32::from_ne_bytes(record[start..start + 4].try_into().unwrap());
+            let own = std::process::id().cast_signed();
+            assert_eq!((field(0), field(8), field(12)), (signal, libc::SI_TKILL, own));
+        }
+        set_signal_action(41, &DEFAULT_ACTION);
+        change_signal_mask(libc::SIG_SETMASK, original);
     }
 
     /// Goal: the C library reads a converted mask as intended. Method: ask it about each signal

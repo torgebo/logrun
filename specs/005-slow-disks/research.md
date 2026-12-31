@@ -89,7 +89,9 @@ prototype, all 88 tests on output, Git, signals, terminals and shared stores pas
 
 - The process closes everything except its connection to the tool, takes `/dev/null` as standard streams,
   `/` as working directory, and a session of its own. All signals stay blocked, as in the thread today.
-  So nobody waits for it, and Ctrl-C does not reach it (FR-003).
+  It calls `block_all` of spec 008 for that itself, because musl unblocks 33 and 34 in a new thread or
+  program, and it must receive none of the 62 signals that the tool passes on. So nobody waits for it, and
+  Ctrl-C does not reach it (FR-003).
 - **If the tool dies**, the process has to end by itself. The prototype did not do that, and 59 processes
   were left after the tests. It now checks at least once a second whether its parent is still the tool. A
   signal at the death of the parent does not fit, because after an orderly end the process is supposed to

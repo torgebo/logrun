@@ -62,6 +62,12 @@ def _use_screen(context, screen):
                      direct)
     tool, status, text = _react(context, screen, "tool", tool=True)
     context.expect("001/FR-009", "reactions of the program", direct, tool)
+    # The program numbers its lines, so a signal that arrives twice is not hidden.
+    for requirement, reaction in (("008/FR-004", "interrupted"), ("008/FR-006", "continued")):
+        lines_direct, lines_tool = [[line for line in lines if reaction in line]
+                                    for lines in (direct, tool)]
+        context.expect(requirement, f"how often the program was {reaction}", lines_direct,
+                       lines_tool)
     context.expect("001/FR-006", "status after the end", direct_status, status)
     context.require("001/FR-009", "hidden input is not shown", SECRET not in text, "shown")
     run = context.records().runs[-1]
@@ -222,7 +228,8 @@ def loop_with_ctrl_c(context):
 
 
 SCENARIOS = (
-    scenarios.Scenario("C11", "terminals", ("001/FR-006", "001/FR-009"), (
+    scenarios.Scenario("C11", "terminals", (
+            "001/FR-006", "001/FR-009", "008/FR-004", "008/FR-006"), (
         scenarios.Part("remote login", remote_login),
         scenarios.Part("terminal multiplexer", multiplexer),
         scenarios.Part("system console", system_console)), packages=("tmux",), duration_s=60),

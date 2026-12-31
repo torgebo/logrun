@@ -64,13 +64,13 @@ No exceptions are needed.
 
 ### Resource estimates (Principle I)
 
-Measured with the prototype on the developer's computer, release build:
+Measured with the finished program on the developer's computer, release build:
 
 | Resource | Effect |
 |----------|--------|
-| Time of a short run | 2.290 instead of 2.275 ms (median) |
+| Time of a short run | 4.41 instead of 4.39 ms (median), while other work kept the computer busy |
 | Time from the arrival of a signal to passing it on | As before: one pass of the main loop |
-| Memory | Less than 1 KiB, on the stack |
+| Memory | Less than 1 KiB, on the stack. The largest use of a short run is the same, 2.8 MiB |
 | Files | One more descriptor |
 | Disk, network | None |
 | Program file | No noticeable change (3.0 MB) |

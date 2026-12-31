@@ -41,3 +41,6 @@ There is no earlier release. If you have built `logrun` yourself before:
 - If that program still used glibc, some system errors are worded differently now, for example
   `I/O error` instead of `Input/output error`. This affects messages and the column `start_error`.
   Queries should use `outcome` and `exit_code`.
+- All signals are now passed on to the command. Earlier builds lost INT, QUIT and TSTP from outside
+  a container, ended without the command after ABRT, PWR, real-time signals and others, and dropped
+  WINCH, PIPE, URG, CHLD and CONT.

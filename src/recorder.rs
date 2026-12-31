@@ -5,7 +5,7 @@ use crate::limits;
 use crate::platform::SystemError;
 use crate::platform::database::{ErrorGroup, Monitor, Supervisor};
 use crate::platform::fault::{self, Call};
-use crate::platform::signals::with_all_blocked;
+use crate::platform::signals::{block_all, with_all_blocked};
 use crate::queue::{Entry, Finish, LastPart, Notice, Part, Piece, Queue, Request, Work};
 use crate::report::Problem;
 use crate::store::{Recording, Row, RunStart, Store, StoreFiles};
@@ -113,7 +113,11 @@ pub fn start(setup: Setup) -> Result<(), SystemError> {
     let builder = std::thread::Builder::new()
         .name("storage".to_owned())
         .stack_size(limits::index(limits::STORAGE_STACK_BYTES));
-    let result = with_all_blocked(|| builder.spawn(move || record(setup)));
+    let work = move || {
+        block_all();
+        record(setup);
+    };
+    let result = with_all_blocked(|| builder.spawn(work));
     match result {
         Ok(_) => {
             queue.wait_for_thread();

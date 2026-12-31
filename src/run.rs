@@ -10,7 +10,7 @@ use crate::platform::command::{Change, Child, Program, environment};
 use crate::platform::database::Monitor;
 use crate::platform::descriptors::{Descriptor, ReadOutcome, pipe, read, reserve_standard};
 use crate::platform::fault::{self, Call};
-use crate::platform::signals::{SignalEvent, Signals, end_by, stop_by};
+use crate::platform::signals::{Sender, SignalEvent, Signals, end_by, stop_by};
 use crate::platform::terminal::{ControllingTerminal, TerminalLink, is_terminal};
 use crate::platform::wait::{Interest, Slot, WaitSet};
 use crate::platform::{SystemError, allocator, exit};
@@ -104,8 +104,7 @@ fn run_unrecorded(
 ) -> ! {
     message(format_args!("warning: run not recorded: output cannot be captured: {error}"));
     if let Some(signals) = signals {
-        let restored = signals.restore();
-        assert!(restored.is_ok(), "the original actions are valid");
+        signals.restore();
     }
     let error = match program {
         Ok(program) => StartError::NotExecutable(program.replace_tool()),
@@ -270,6 +269,12 @@ impl Storage {
     }
 }
 
+/// Whether news of a window size that arrive this long after the system's own only repeat them.
+fn is_repetition(delay: Duration) -> bool {
+    const { assert!(limits::WINDOW_SIZE_NEWS_MS_MAX > limits::TERMINAL_CHECK_INTERVAL_MS) };
+    delay <= Duration::from_millis(limits::WINDOW_SIZE_NEWS_MS_MAX)
+}
+
 /// Progress of suspending the tool together with the command.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Suspension {
@@ -290,6 +295,8 @@ struct Run {
     /// `None` once the command has ended.
     child: Option<Child>,
     is_stopped: bool,
+    /// Whether the command has been continued since the loop last began to take signals.
+    was_continued: bool,
     outcome: Option<Outcome>,
     duration_us: Option<u64>,
     output_wait: Option<Duration>,
@@ -301,6 +308,8 @@ struct Run {
     terminal_checked: Instant,
     /// Whether the command still has to be told about a new window size.
     is_size_news: bool,
+    /// When the system last announced a new window size.
+    size_announced: Option<Instant>,
     /// When keys that the user has pressed may be passed on.
     keys_due: Option<Instant>,
     wait_set: WaitSet,
@@ -312,7 +321,7 @@ struct Run {
 /// Where the events of one pass come from.
 #[derive(Default)]
 struct Slots {
-    signals: Option<Slot>,
+    signals: [Option<Slot>; 2],
     notices: Option<Slot>,
     keys: Option<Slot>,
     sources: [Option<Slot>; limits::STREAMS],
@@ -422,6 +431,7 @@ fn start_command(
         },
         Err(error) => Err(*error),
     };
+    signals.repeat_mask();
     prepared.storage.queue.announce_command();
     Ok(Start { at, result })
 }
@@ -461,6 +471,7 @@ impl Run {
             storage,
             child,
             is_stopped: false,
+            was_continued: false,
             outcome,
             duration_us: None,
             output_wait: settings.output_wait_ms_max.map(Duration::from_millis),
@@ -469,6 +480,7 @@ impl Run {
             suspension: None,
             terminal_checked: started,
             is_size_news: false,
+            size_announced: None,
             keys_due: None,
             wait_set: WaitSet::empty(),
             failed_waits: 0,
@@ -506,7 +518,7 @@ impl Run {
                 passes = 0;
                 slots = self.wait();
             }
-            if self.is_ready(slots.signals) {
+            if slots.signals.iter().any(|slot| self.is_ready(*slot)) {
                 self.take_signals();
             }
             has_moved = self.move_output(&slots);
@@ -559,7 +571,8 @@ impl Run {
         }
         let mut slots = Slots::default();
         self.wait_set.clear();
-        slots.signals = Some(self.wait_set.add(self.signals.number(), Interest::Read));
+        let mut add = |number| Some(self.wait_set.add(number, Interest::Read));
+        slots.signals = self.signals.numbers().map(&mut add);
         slots.notices = Some(self.wait_set.add(self.storage.alarm.number(), Interest::Read));
         for (index, stream) in self.streams.iter().enumerate() {
             let source = stream.source_to_read(is_recorded).filter(|_| !is_flushing);
@@ -647,6 +660,7 @@ impl Run {
     }
 
     fn take_signals(&mut self) {
+        self.was_continued = false;
         for _ in 0..limits::SIGNALS_PER_PASS_MAX {
             match self.signals.next() {
                 Ok(Some(event)) => self.take_signal(event),
@@ -661,26 +675,63 @@ impl Run {
 
     fn take_signal(&mut self, event: SignalEvent) {
         assert!(event.number > 0);
-        match (event.number, &self.child) {
-            (libc::SIGCHLD, _) => self.follow_command(),
-            (libc::SIGWINCH, _) => self.follow_window_size(),
-            // Writing to a closed pipe is noticed where it happens.
-            (libc::SIGPIPE, _) => {}
-            (libc::SIGCONT, Some(child)) => {
-                if self.is_stopped {
-                    ignore_unreachable(child.send(event.number));
+        if event.is_own_fault() {
+            // The kernel ends the tool by itself for almost all of them.
+            report::stop(format_args!("the system reports a fault: signal {}", event.number));
+        }
+        match event.number {
+            libc::SIGCHLD | libc::SIGCONT => self.follow_command(),
+            libc::SIGWINCH => {
+                if event.sender == Sender::System {
+                    self.size_announced = Some(Instant::now());
                 }
+                self.follow_window_size();
             }
-            (_, Some(child)) => {
-                if !event.has_reached(child.id()) {
-                    ignore_unreachable(child.send(event.number));
-                }
-            }
-            (libc::SIGHUP | libc::SIGINT | libc::SIGQUIT | libc::SIGTERM, None) => {
+            _ => {}
+        }
+        if self.child.is_some() {
+            self.pass_on(event);
+        } else {
+            self.take_late_signal(event.number);
+        }
+    }
+
+    /// Sends a signal to the command, unless the command has it already.
+    fn pass_on(&self, event: SignalEvent) {
+        assert!(self.outcome.is_none());
+        assert!(self.child.is_some());
+        let Some(child) = &self.child else { return };
+        let is_known = match event.number {
+            // Whoever continued only the tool has not reached the command.
+            libc::SIGCONT if self.is_stopped => false,
+            // Whoever continued the whole group has.
+            libc::SIGCONT if self.was_continued => true,
+            libc::SIGWINCH if self.is_size_known() => true,
+            _ => event.has_reached(child.id()),
+        };
+        if !is_known {
+            ignore_unreachable(child.send(event.number));
+        }
+    }
+
+    /// Whether the system has just told the command about a new window size. Another run around
+    /// this one then repeats the news, and that looks like a message from another process.
+    fn is_size_known(&self) -> bool {
+        let is_recent = self.size_announced.is_some_and(|at| is_repetition(at.elapsed()));
+        is_recent && self.terminal.is_in_foreground()
+    }
+
+    /// Reacts to a signal after the command has ended, while output of others may still arrive.
+    fn take_late_signal(&mut self, signal: i32) {
+        assert!(self.child.is_none());
+        assert!(!self.is_stopped);
+        match signal {
+            _ if self.signals.was_ignored(signal) => {}
+            libc::SIGHUP | libc::SIGINT | libc::SIGQUIT | libc::SIGTERM | libc::SIGABRT => {
                 self.stop_waiting_for_output();
             }
-            (libc::SIGTSTP | libc::SIGTTIN | libc::SIGTTOU, None) => self.suspend(event.number),
-            (_, None) => {}
+            libc::SIGTSTP | libc::SIGTTIN | libc::SIGTTOU => self.suspend(signal),
+            _ => {}
         }
     }
 
@@ -699,6 +750,7 @@ impl Run {
                     self.suspend(signal);
                 }
                 Change::Continued => {
+                    self.was_continued = true;
                     self.is_stopped = false;
                     self.cancel_suspension();
                 }
@@ -1042,5 +1094,20 @@ fn ignore_unreachable(result: Result<(), SystemError>) {
     if let Err(error) = result {
         assert!(error.code() != libc::EINVAL, "the signal exists");
         assert!(matches!(error.code(), libc::ESRCH | libc::EPERM));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Goal: 008/R8: a request is not taken for a repetition once the time for that is over.
+    /// Method: ask just below, at and just above the limit.
+    #[test]
+    fn news_of_a_window_size_get_old() {
+        assert_eq!(limits::WINDOW_SIZE_NEWS_MS_MAX, 150);
+        for (delay_ms, expected) in [(0, true), (149, true), (150, true), (151, false)] {
+            assert_eq!(is_repetition(Duration::from_millis(delay_ms)), expected, "{delay_ms} ms");
+        }
     }
 }

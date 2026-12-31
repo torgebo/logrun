@@ -40,6 +40,9 @@ pub const DIRECTORY_READS_MAX: u32 = 1000;
 /// How long the command may take a key from stdin before it is passed to one of its terminals.
 pub const KEYS_DELAY_MS: u64 = 20;
 pub const TERMINAL_CHECK_INTERVAL_MS: u64 = 50;
+/// How long a SIGWINCH from another process counts as a repetition of the kernel's own (008/R8).
+/// Each run around this one repeats the news once, after up to one interval of the checks.
+pub const WINDOW_SIZE_NEWS_MS_MAX: u64 = 150;
 /// How often one system call is repeated after an interruption before giving up on it.
 pub const INTERRUPTIONS_MAX: u32 = 100;
 /// Passes of the main loop that go on with flowing output before it looks for other events.
@@ -173,6 +176,7 @@ const _: () = assert!(COMMIT_SIZE_BYTES_MAX >= SEGMENT_SIZE_BYTES_MAX);
 const _: () = assert!(SEGMENT_GROUPING_US_MAX < COMMIT_INTERVAL_MS_MAX * 1000);
 const _: () = assert!(COMMIT_INTERVAL_MS_MAX < STORAGE_PAUSE_MS_MAX);
 const _: () = assert!(KEYS_DELAY_MS < TERMINAL_CHECK_INTERVAL_MS);
+const _: () = assert!(WINDOW_SIZE_NEWS_MS_MAX == 3 * TERMINAL_CHECK_INTERVAL_MS);
 const _: () = assert!(LEFTOVER_SIZE_BYTES_MAX <= QUEUE_SIZE_BYTES);
 const _: () = assert!(MESSAGE_SIZE_BYTES_MAX <= 4_096, "pipes keep such a message in one piece");
 const _: () = assert!(NOTICES_MAX >= 5, "there are five kinds, and each is sent once at a time");

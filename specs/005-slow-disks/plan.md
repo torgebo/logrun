@@ -148,7 +148,8 @@ the platform layer.
 The storage process is a copy of the tool from the moment when the thread is started today. The tool
 still has a single thread then. It opens the store only after the command has been started, as before
 (001/R9). If the command cannot be started or its output cannot be captured, the tool tells the storage
-process to end before it goes on.
+process to end before it goes on. Its first step is `block_all` of spec 008, so that it receives none of
+the 62 signals, and musl does not leave 33 and 34 unblocked.
 
 With `--record-env` (spec 006), the facts about the start contain the environment, which can have 8 MiB.
 Today, one thread stores it and gives its memory back. With two processes, both have a copy, so both have

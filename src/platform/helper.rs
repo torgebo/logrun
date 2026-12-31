@@ -118,7 +118,7 @@ fn separate(tool: u32, writer: &Descriptor) -> Result<(), SystemError> {
     if !system::end_with_parent(tool)? {
         exit(0);
     }
-    system::reset_signal_action(libc::SIGCHLD)?;
+    system::set_signal_action(libc::SIGCHLD, &system::DEFAULT_ACTION);
     // SAFETY: the path is a constant that ends with a zero.
     let null = call(Call::Open, || unsafe {
         libc::open(c"/dev/null".as_ptr(), libc::O_RDWR | libc::O_CLOEXEC) as isize

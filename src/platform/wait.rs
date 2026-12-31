@@ -6,8 +6,8 @@ use crate::limits;
 use std::os::fd::RawFd;
 use std::time::{Duration, Instant};
 
-/// Signals, storage, two sources, two sinks, and the keyboard with its destination.
-const DESCRIPTORS_MAX: usize = 8;
+/// Two for signals, storage, two sources, two sinks, and the keyboard with its destination.
+const DESCRIPTORS_MAX: usize = 9;
 
 const EMPTY: libc::pollfd = libc::pollfd { fd: -1, events: 0, revents: 0 };
 
@@ -229,7 +229,7 @@ mod tests {
 
     /// Goal: a set holds as many descriptors as planned and not one more. Method: fill it.
     #[test]
-    fn a_set_has_eight_places() {
+    fn a_set_has_nine_places() {
         let mut set = WaitSet::empty();
         for _ in 0..DESCRIPTORS_MAX {
             set.add(0, Interest::Closing);

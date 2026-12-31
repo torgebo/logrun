@@ -138,13 +138,13 @@ tests/
     │   └── scenarios/
     │       ├── basic.py         # C25
     │       ├── storage.py       # C01 to C07, C28
-    │       ├── sessions.py      # C08 to C10, C14, C26
+    │       ├── sessions.py      # C08 to C10, C14, C26, C33
     │       ├── interactive.py   # C11 to C13
     │       ├── restricted.py    # C15 to C21, C27
     │       └── stores.py        # C22 to C24
     ├── guest/                   # Run in the test system: facts, outcome of a command, signals
     ├── self_tests/test_*.py     # Tests of the runner, one file per module
-    ├── broken/*.patch           # Seven faults for SC-003
+    ├── broken/*.patch           # Nine faults for SC-003
     └── COVERAGE.md              # Created by the runner
 README.md                        # Tested systems, use of the system tests, known limit (R9)
 specs/001-command-capture/

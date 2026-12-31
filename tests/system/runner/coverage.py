@@ -10,6 +10,7 @@ SPECIFICATIONS = {
     "003": places.PROJECT / "specs" / "003-drop-glibc" / "spec.md",
     "004": places.PROJECT / "specs" / "004-git-commit-history" / "spec.md",
     "006": places.PROJECT / "specs" / "006-record-environment" / "spec.md",
+    "008": places.PROJECT / "specs" / "008-pass-on-signals" / "spec.md",
 }
 # Only these requirements of spec 003 are about the program. The others are about its development.
 LAST_OF_003 = 9
@@ -53,6 +54,14 @@ NOT_CHECKED = {
                   "`tests/shared_store.rs`.",
     "006/FR-018": "The same. `tests/shared_store.rs`.",
     "006/FR-020": "Limits of the program itself. `tests/limits.rs`.",
+    "008/FR-007": "Needs a fault in the tool. `tests/storage_faults.rs` causes them.",
+    "008/FR-008": "The order of the steps does not depend on the system. `tests/signals.rs`.",
+    "008/FR-010": "Limits of the program itself. `tests/performance.rs` and `tests/limits.rs`. "
+                  "All other scenarios check that output and record stay the same.",
+    "008/FR-011": "The documentation is the same for all systems. `tests/limits.rs` compares "
+                  "README and contract.",
+    "008/FR-012": "The same.",
+    "008/FR-013": "The documentation is the same for all systems. Checked by review.",
 }
 
 

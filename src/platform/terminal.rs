@@ -2,6 +2,7 @@
 
 use super::descriptors::{Descriptor, ReadOutcome, read, unread_size, write};
 use super::fault::Call;
+use super::signals::mask_of;
 use super::{SystemError, call, system};
 use crate::limits;
 use std::os::fd::RawFd;
@@ -432,22 +433,13 @@ impl TerminalLink {
 /// Changes the terminal even if the tool has just moved to the background. Otherwise the system
 /// would stop the tool and the command at that moment.
 fn with_background_writes_allowed<T>(action: impl FnOnce() -> T) -> T {
-    // SAFETY: a set may be all zeros before it is initialized.
-    let mut set: libc::sigset_t = unsafe { std::mem::zeroed() };
-    let mut original = set;
-    // SAFETY: both sets are valid, and the signal exists.
-    let result = unsafe {
-        libc::sigemptyset(&raw mut set);
-        libc::sigaddset(&raw mut set, libc::SIGTTOU);
-        libc::pthread_sigmask(libc::SIG_BLOCK, &raw const set, &raw mut original)
-    };
-    assert_eq!(result, 0);
+    let blocked = mask_of(&[libc::SIGTTOU]);
+    // Not with the C library, which leaves out the signals that it keeps for itself. They would be
+    // unblocked afterwards, and lost if they were ignored when the tool started.
+    let original = system::change_signal_mask(libc::SIG_BLOCK, blocked);
     let outcome = action();
-    // SAFETY: the set was filled by the call above.
-    let result = unsafe {
-        libc::pthread_sigmask(libc::SIG_SETMASK, &raw const original, std::ptr::null_mut())
-    };
-    assert_eq!(result, 0);
+    let replaced = system::change_signal_mask(libc::SIG_SETMASK, original);
+    assert_eq!(replaced, original | blocked, "the action has not changed the mask");
     outcome
 }
 

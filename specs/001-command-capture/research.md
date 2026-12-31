@@ -128,18 +128,27 @@ correct. Speed and the full test suite on such a machine have not been checked.
 
 ### R6. Signals
 
-- **Decision**: Handlers only write the signal and its sender to a pipe. The main loop decides:
+- **Decision** (extended by [spec 008](../008-pass-on-signals/research.md), which has the reasons):
+  All 62 signals that a program can receive are received in one of two ways. For most of them, a
+  handler only writes the signal and its sender to a pipe. Signals that report a fault of a program
+  (ILL, TRAP, ABRT, BUS, FPE, SEGV, SYS), and those that were ignored on entry, stay blocked and are
+  read from a `signalfd`. CHLD always has a handler. The main loop decides:
   - INT, QUIT, TSTP, TTIN and TTOU sent by the kernel come from the terminal and have already
     reached the command, so they are not passed on. The same goes for HUP, unless the tool leads the
-    session: then the kernel tells only the tool that the terminal is gone.
+    session: then the kernel tells only the tool that the terminal is gone. Only the reason that the
+    kernel gives tells the sender. A sender with the number 0 is a process outside the container.
+  - CHLD, CONT and WINCH from the kernel, PIPE and WINCH from the tool itself, and everything from
+    the command are not passed on either. Nor is a CONT that has already continued the command, or a
+    WINCH within 150 ms after the kernel has announced a new window size.
   - Everything else is passed on: signals from other processes, and kernel timers (ALRM) that were
     set before the tool replaced its caller.
   - When the command stops, the tool finishes its current transaction, forwards what is left and
     stops itself. It passes on CONT when resumed.
-  - Once the command has exited, HUP, INT, QUIT or TERM ends the wait for leftover output. The tool
-    still ends the way the command ended.
+  - Once the command has exited, HUP, INT, QUIT, TERM or ABRT ends the wait for leftover output,
+    unless it was ignored on entry. The tool still ends the way the command ended.
   - To end by the same signal, the tool turns off core dumps for itself, restores the default action
     and raises the signal.
+  - A fault of the tool itself ends it at once and is not passed on.
 - **Rationale**: Only the main loop signals and reaps the command, so a signal can never reach a
   recycled process ID. This makes the `waitid` workaround in `logrun.md` unnecessary.
 - **Known limit**: If another process signals the whole process group, the command receives the

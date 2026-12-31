@@ -1,11 +1,14 @@
-"""C08 to C10, C14 and C26: how the system ends processes: services, logins, memory, signals."""
+"""C08 to C10, C14, C26 and C33: how the system ends processes, and signals from it and others."""
 
+import json
 import re
+import shlex
 import time
 
 from runner import compare, limits, scenarios, terminal
 from runner.machine import TOOL
 
+_STORE_OF_ROOT = "/root/.local/share/logrun/logrun.db"
 SERVICE = "system-tests-example"
 SERVICE_FILE = "/usr/local/lib/system-tests/service.sh"
 # Appears in no other process, so that what is left of a service can be found.
@@ -280,6 +283,32 @@ def blocked_signals(context):
     context.expect("003/FR-007", "blocked signals", hex(direct), hex(tool))
 
 
+def _signals_heard(context, mode, user, words):
+    """What the command has received of the signals that `hear_signals.py` sends."""
+    words = [context.python, context.helper("hear_signals.py"), mode, *words]
+    return json.loads(context.remote.check(shlex.join(words), user))
+
+
+def _signals(mode, requirement, user="tester"):
+    """Goal: a command receives each signal that is sent to the tool alone exactly once. Method:
+    compare it with a direct run, in one of the ways that `hear_signals.py` knows."""
+    def run(context):
+        direct, tool = [_signals_heard(context, mode, user, words) for words in ([], [TOOL])]
+        arrived = [number for number, _ in direct["received"]]
+        context.evidence("signals in the direct run", arrived == direct["sent"], arrived)
+        if mode == "outside":
+            senders = {sender for _, sender in direct["received"]}
+            context.evidence("the sender has no number in the namespace", senders == {0}, senders)
+        context.expect(requirement, "signals that the command receives", arrived,
+                       [number for number, _ in tool["received"]])
+        context.expect("008/FR-005", "result of the run", direct["result"], tool["result"])
+        store = _STORE_OF_ROOT if user == "root" else None
+        run = context.records(store, user).runs[-1]
+        context.expect("001/FR-013", "record", ("complete", "exited", 0),
+                       (run.recording, run.outcome, run.exit_code))
+    return run
+
+
 SCENARIOS = (
     scenarios.Scenario("C08", "out of memory", ("001/FR-004", "001/FR-015"), (
         scenarios.Part("command is killed", command_out_of_memory),
@@ -295,4 +324,11 @@ SCENARIOS = (
         "C26", "every signal", ("001/FR-004", "001/FR-013", "003/FR-006", "003/FR-007"), (
             scenarios.Part("signals 1 to 64", every_signal),
             scenarios.Part("blocked signals", blocked_signals))),
+    scenarios.Scenario(
+        "C33", "signals from others",
+        ("008/FR-001", "008/FR-002", "008/FR-003", "008/FR-005", "008/FR-009", "008/FR-014"), (
+            scenarios.Part("signals 1 to 64", _signals("each", "008/FR-001")),
+            scenarios.Part("from outside a container",
+                           _signals("outside", "008/FR-002", user="root")),
+            scenarios.Part("ignored at the start", _signals("ignored", "008/FR-009")))),
 )

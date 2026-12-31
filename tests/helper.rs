@@ -254,14 +254,15 @@ fn a_failed_step_is_reported() {
         assert_eq!(text(&output.stderr), "", "{fault}");
         text(&output.stdout).trim_end().to_owned()
     };
-    // The end with the parent, SIGCHLD, three standard streams and the place of the messages.
-    for number in 1..=6 {
+    // The end with the parent, three standard streams and the place of the messages. Resetting
+    // SIGCHLD cannot fail (008/R11).
+    for number in 1..=5 {
         assert_eq!(outcome(&format!("control:{number}:1")), "failed", "call {number}");
     }
     for fault in ["open:1:2", "pipe:1:24", "fork:1:11"] {
         assert_eq!(outcome(fault), "failed", "{fault}");
     }
-    for fault in ["control:7:38", "control:7:1", "control:99:1"] {
+    for fault in ["control:6:38", "control:6:1", "control:99:1"] {
         std::fs::write(&list, "").unwrap();
         assert_eq!(outcome(fault), "ready", "{fault}");
         assert_eq!(std::fs::read_to_string(&list).unwrap(), FILES_OF_THE_HELPER, "{fault}");

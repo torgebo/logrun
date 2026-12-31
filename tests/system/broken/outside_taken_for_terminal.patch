@@ -1,0 +1,17 @@
+The tool takes a sender without a number for the terminal. It is a process outside the container.
+
+Scenario: C33
+System: almalinux-8
+Requirement: 008/FR-002
+
+--- a/src/platform/signals.rs
++++ b/src/platform/signals.rs
+@@ -59,7 +59,7 @@
+         assert!(number > 0);
+         assert!(number <= SIGNAL_MAX);
+         // A signal of the kernel has other contents where the number of the process would be.
+-        let is_system = system::is_from_kernel(reason);
++        let is_system = system::is_from_kernel(reason) || process == 0;
+         let sender = if is_system { Sender::System } else { Sender::Process(process) };
+         Self { number, sender }
+     }

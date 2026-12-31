@@ -499,7 +499,8 @@ fn a_full_stderr_holds_nothing_up_for_long() {
 mod injected {
     use super::common::Earlier;
     use super::*;
-    use common::wait_until;
+    use common::{SIGNALS_SCRIPT, exists, hearing_until, wait_until};
+    use logrun::platform::command::send_signal;
     use std::ffi::OsStr;
     use std::os::unix::process::ExitStatusExt;
     use std::path::PathBuf;
@@ -536,6 +537,7 @@ mod injected {
             ("step", 7),
             ("sync", libc::EIO),
             ("control", libc::EIO),
+            ("signals", libc::EMFILE),
         ];
         std::thread::scope(|scope| {
             for (kind, code) in cases {
@@ -638,7 +640,7 @@ mod injected {
     /// of the lookup. The helper counts on from the same number as the tool, so that some faults hit
     /// both. Only the first three reads belong to the lookup for certain, one for each message and
     /// one for the end. Later ones are those of pipes inside the tool, which never fail in reality.
-    /// The shell is in two folders, so that it is found even if one search fails.
+    /// The shell and Git are in two folders, so that they are found even if one search fails.
     #[test]
     fn every_failure_during_the_lookup_is_harmless() {
         let cases = [
@@ -662,11 +664,12 @@ mod injected {
             ["the system does not allow it", "git failed", "the lookup ended unexpectedly"];
         let place = Place::new(&format!("lookup-{kind}"));
         let repository = Repository::new(&place, "repository");
-        let folders = format!(
-            "{}:{}",
-            std::env::var("PATH").unwrap(),
-            folder_with_shell(&place, "second").display()
-        );
+        let folders = std::env::var("PATH").unwrap();
+        let second = folder_with_shell(&place, "second");
+        let git = std::env::split_paths(&folders).map(|folder| folder.join("git"));
+        let git = git.into_iter().find(|path| path.exists()).unwrap();
+        std::os::unix::fs::symlink(git, second.join("git")).unwrap();
+        let folders = format!("{folders}:{}", second.display());
         let mut effects = 0;
         for number in 1..=calls {
             let fault = format!("{kind}:{number}:{code}");
@@ -694,6 +697,18 @@ mod injected {
             }
         }
         assert!(effects > 0, "{kind}: no fault had an effect");
+    }
+
+    /// Goal: if the system does not know the command any more, the tool ends at once and says so,
+    /// because it could never tell how the command ended. Method: let the first question fail.
+    #[test]
+    fn a_lost_command_ends_the_tool() {
+        let place = Place::new("lost-command");
+        let fault = format!("wait:1:{}", libc::ECHILD);
+        let output = run(place.logrun(&COMMAND).env("LOGRUN_FAULT", fault));
+        assert_eq!(output.status.signal(), Some(libc::SIGABRT), "{output:?}");
+        let message = "logrun: internal error: the command is lost: ";
+        assert!(text(&output.stderr).contains(message), "{output:?}");
     }
 
     /// Goal: a program whose only folder cannot be searched is not found, as in a direct run, and
@@ -900,6 +915,65 @@ mod injected {
         }
         assert_eq!(warnings(&run(&mut place.logrun(&COMMAND))), [""; 0]);
         assert_eq!(place.records().last().unwrap().recording, "complete");
+    }
+
+    /// Goal: 008/FR-007: a signal that the tool or the system raises because of a fault in the tool
+    /// ends it at once, and the command is not told. Method: let the tool read from an address
+    /// where there is no memory, and an assertion fail, while a command reports its signals. A
+    /// second process of the command writes all the time, so that the fault comes some time after
+    /// the start. A limit of one byte keeps the system from creating a crash dump.
+    #[test]
+    fn an_assertion_or_a_crash_is_not_passed_on() {
+        let place = Place::new("own-fault");
+        require("prlimit");
+        let hear = [hearing_until(libc::SIGUSR1), vec![libc::SIGCHLD.to_string()]].concat();
+        for (fault, signal) in [("crash:300:1", libc::SIGSEGV), ("assertion:300:1", libc::SIGABRT)]
+        {
+            let log = place.directory.join(fault);
+            let script = format!(
+                "(while echo x; do sleep 0.001; done) & exec {} >'{}'",
+                hear.join(" "),
+                log.display()
+            );
+            let words =
+                ["prlimit --core=1 --pid $$; exec \"$@\"", "sh", LOGRUN, "sh", "-c", &script];
+            let mut command = place.command("sh");
+            command.arg("-c").args(words).env("LOGRUN_FAULT", fault);
+            let output = run(&mut command);
+            assert_eq!(output.status.signal(), Some(signal), "{output:?}");
+            let is_reported = text(&output.stderr).starts_with("logrun: internal error: ");
+            assert_eq!(is_reported, signal == libc::SIGABRT, "{output:?}");
+            let report = || std::fs::read_to_string(&log).unwrap();
+            let command: i32 = report().lines().next().unwrap()[6..].parse().unwrap();
+            send_signal(command, libc::SIGUSR1).unwrap();
+            wait_until("the end of the command", || !exists(command));
+            let own = std::process::id();
+            assert_eq!(report(), format!("ready {command}\nsignal 10 0 {own}\n"));
+            assert_eq!(place.records().last().unwrap().recording, "unfinished");
+        }
+    }
+
+    /// Goal: 008/R11: if blocked signals cannot be received, the command runs without a record, with
+    /// one warning and with the signals that were blocked and ignored at the start. Method: let the
+    /// command show them, with all signals blocked and ignored, directly and through the tool.
+    #[test]
+    fn without_a_descriptor_for_signals_nothing_is_recorded() {
+        let place = Place::new("no-signals");
+        let show = ["grep", "-E", "^Sig(Blk|Ign)", "/proc/self/status"];
+        let restricted = |words: &[&str]| {
+            let mut command = place.command("perl");
+            // In this order, because Perl changes a few actions when it starts.
+            command.args([SIGNALS_SCRIPT, "block", "perl", SIGNALS_SCRIPT, "ignore"]).args(words);
+            command
+        };
+        let direct = run(&mut restricted(&show));
+        assert!(text(&direct.stdout).starts_with("SigBlk:\tfffffffffffbfeff\nSigIgn:\tffff"));
+        let mut command = restricted(&[&[LOGRUN, "--no-git"], &show[..]].concat());
+        let output = run(command.env("LOGRUN_FAULT", "signals:1:24"));
+        assert_eq!(output.stdout, direct.stdout, "{output:?}");
+        assert_eq!(output.status.code(), Some(0));
+        assert_eq!(text(&output.stderr), format!("{NOT_CAPTURED}No file descriptors available\n"));
+        assert!(!place.store_path().exists());
     }
 
     /// Goal: nobody has to read the message about a fault for the tool to end (007/FR-020). Method:

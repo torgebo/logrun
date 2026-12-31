@@ -167,6 +167,11 @@ system.
 was done four times directly, with both versions, and with one run inside another. The counts of all
 variants were the same as in the direct run.
 
+**Exception**: Bash 5.3 sends CONT to the whole group even if `fg` is typed for a job that is running
+already, for example after `bg`. Bash 5.2 does not. The tool cannot tell this from a signal to itself, so
+the command mostly gets it twice (21 of 24 trials, once with the previous version). This is the known
+limit about signals to a whole group. The job was not suspended, so FR-006 does not cover it.
+
 ## R8: A new window size is not reported more often
 
 **Decision**: A WINCH from another process is not passed on if the kernel has announced a new size within
@@ -190,6 +195,10 @@ kernel plus one for each run of the tool.
 | Run inside a run | 2 to 3, mean 2.77 | 2 to 4, mean 3.0 (12 changes) | 2 to 3, mean 2.70 |
 | Three runs inside each other | 2 to 4, mean 3.55 | Not tried | 3 to 4, mean 3.73 |
 | Run inside a run, output of the inner one to a file | 2 to 3, mean 2.90 | Not tried | 2 to 3, mean 2.88 |
+
+**The finished program**, in the same way: one run 2 before and now. Run inside a run 2 to 3, mean 2.90
+before and 2.92 now. Three runs inside each other 3 to 4, mean 3.77 and 3.62. Output of the inner run to
+a file 2 to 3, mean 2.92 and 2.77.
 
 **Alternatives considered**:
 
@@ -235,14 +244,17 @@ so that the last one runs first. While a handler runs, all other signals are the
 
 ## R11: Cost
 
-Measured with release builds, 1,500 runs of `true` each, in turns:
+Measured with release builds of the finished program and of the version before it, 1,500 runs of `true`
+each, in turns. Other work kept the computer busy, so all times are longer than those of the prototype
+(2.275 and 2.290 ms), and the first of three measurements was the quietest:
 
-| | Today | Prototype |
-|---|-------|-----------|
-| Median | 2.275 ms | 2.290 ms |
-| 90% of the runs are quicker than | 2.570 ms | 2.590 ms |
-| System calls of a run | 527 | 688 |
-| Size of the program file | 3.03 MB | 3.01 MB |
+| | Before | Now |
+|---|-------|-----|
+| Median, three measurements | 4.391, 7.398, 6.573 ms | 4.411, 7.344, 6.663 ms |
+| 90% of the runs are quicker than | 5.834, 10.824, 11.262 ms | 5.821, 11.272, 11.514 ms |
+| System calls of a run with an existing store | 390 to 394 | 565 |
+| Largest memory use | 2,852 KiB | 2,852 KiB |
+| Size of the program file | 3,009,544 bytes | 3,009,600 bytes |
 
 SC-006 allows 1 ms. During a run, one more descriptor is watched. No memory is allocated.
 

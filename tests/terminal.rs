@@ -3,8 +3,11 @@
 
 mod common;
 
-use common::{ALL_SHOWN, LOGRUN, Place, Shown, User, require, run, text};
-use std::time::Duration;
+use common::{ALL_SHOWN, LOGRUN, Listener, Place, SIGNALS_SCRIPT, Shown, TIME_MAX, User};
+use common::{hearing_until, processes_in, require, run, text, wait, wait_until};
+use logrun::platform::command::send_signal;
+use std::process::Stdio;
+use std::time::{Duration, Instant};
 
 /// Goal: acceptance scenario 6, and each stream on its own: the command sees a terminal exactly
 /// where the tool has one. Method: ask the command, for every combination of streams.
@@ -301,5 +304,262 @@ fn many_keys_arrive_complete() {
         user.press(&keys);
         assert_eq!(user.end().code(), Some(0));
         assert_eq!(std::fs::read(place.directory.join("keys")).unwrap(), keys);
+    }
+}
+
+/// How often a command has reported a signal.
+fn count_of(screen: &str, signal: i32) -> usize {
+    screen.matches(&format!("signal {signal} ")).count()
+}
+
+/// The words that start a command which reports its signals, in as many runs inside each other.
+fn listening_in(levels: usize, marker: i32, others: &[i32]) -> Vec<String> {
+    let mut words = vec![LOGRUN.to_owned(); levels];
+    words.extend(hearing_until(marker));
+    words.extend(others.iter().map(i32::to_string));
+    words
+}
+
+/// Goal: 008/FR-004 and SC-004: Ctrl-C, Ctrl-\ and Ctrl-Z each reach the command exactly once, also
+/// in a run inside a run. Method: a command reports its signals while each key is pressed 20 times.
+#[test]
+fn keys_send_each_signal_once() {
+    const PRESSES: usize = 20;
+    let place = Place::new("keys-once");
+    let keys = [(b"\x03", libc::SIGINT), (b"\x1c", libc::SIGQUIT), (b"\x1a", libc::SIGTSTP)];
+    for levels in 0..=2 {
+        let words = listening_in(levels, libc::SIGUSR1, &[]);
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let mut user = User::start(&place, &words, ALL_SHOWN);
+        user.wait_for("ready ");
+        for press in 1..=PRESSES {
+            for (key, signal) in keys {
+                user.press(key);
+                let start = Instant::now();
+                // The kernel is always the sender. The complete line, because the terminal shows its
+                // end separately, and the next key could come before that.
+                let line = format!("signal {signal} 128 0\r\n");
+                while user.screen_text().matches(&line).count() < press {
+                    assert!(start.elapsed() < TIME_MAX, "{levels}, {signal}: {press}");
+                    user.look(Duration::from_millis(20));
+                }
+            }
+        }
+        send_signal(user.process(), libc::SIGUSR1).unwrap();
+        assert_eq!(user.end().code(), Some(0));
+        for (_, signal) in keys {
+            assert_eq!(count_of(&user.screen_text(), signal), PRESSES, "{levels} runs");
+        }
+    }
+}
+
+/// Goal: 008/FR-006: after a run has been suspended, the command is told about it as often as in a
+/// direct run. Method: count SIGCONT after each step in a shell, for a command that is started
+/// directly, through the tool, and through a run inside a run. Bash 5.3 sends the signal to the whole
+/// group even if `fg` finds the job running. That is the known limit of contract signals.md: each run
+/// can then add one.
+#[test]
+fn a_continued_command_is_told_once() {
+    let place = Place::new("continued");
+    let courses: [&[&str]; 4] = [
+        &["\x1a", "fg\n"],
+        &["\x1a", "fg\n", "\x1a", "fg\n"],
+        &["\x1a", "bg\n", "fg\n"],
+        &["\x1a", "bg\n", "kill -STOP %1\n", "fg\n"],
+    ];
+    let count = |course: &[&str], levels: usize| -> Vec<usize> {
+        let mut user = User::start(&place, &["bash", "--norc", "--noprofile", "-i"], ALL_SHOWN);
+        user.press(b"PS1='<$?>'\n");
+        user.wait_for("<0>");
+        let words = listening_in(levels, libc::SIGUSR1, &[libc::SIGTSTP]).join(" ");
+        user.press(format!("{words}\n").as_bytes());
+        user.wait_for("ready ");
+        let mut counts = Vec::new();
+        for step in course {
+            user.wait_for_calm();
+            user.screen.clear();
+            user.press(step.as_bytes());
+            // The shell shows its prompt again when the job stops or goes to the background.
+            user.wait_for(if *step == "fg\n" { "perl" } else { "<" });
+            user.wait_for_calm();
+            counts.push(count_of(&user.screen_text(), libc::SIGCONT));
+        }
+        counts
+    };
+    require("bash");
+    std::thread::scope(|scope| {
+        for course in courses {
+            scope.spawn(move || {
+                let runs = [0, 1, 2].map(|levels| scope.spawn(move || count(course, levels)));
+                let [expected, one, two] = runs.map(|run| run.join().unwrap());
+                assert_eq!(expected[..2], [0, 1], "{course:?}");
+                let is_running_already = course[1..] == ["bg\n", "fg\n"];
+                let certain = if is_running_already { 2 } else { course.len() };
+                for (levels, found) in [(1, one), (2, two)] {
+                    let text = format!("{levels} runs, {course:?}: {found:?}, not {expected:?}");
+                    assert_eq!(found[..certain], expected[..certain], "{text}");
+                    let last = *expected.last().unwrap();
+                    assert!((last..=last * (levels + 1)).contains(found.last().unwrap()), "{text}");
+                }
+            });
+        }
+    });
+}
+
+/// Goal: 008/FR-006: a new window size is not reported more often than once by the system and once
+/// by each run that shows the output. Method: count SIGWINCH for each of 8 changes, in one run, in
+/// a run inside a run, and in one whose output goes to a file.
+#[test]
+fn a_new_window_size_is_reported_rarely() {
+    let place = Place::new("window-news");
+    let reports = |user: &mut User, log: &std::path::Path| {
+        user.wait_for_calm();
+        std::fs::read_to_string(log).unwrap() + &user.screen_text()
+    };
+    for (levels, target) in [(1, "/dev/tty"), (2, "/dev/tty"), (2, "file")] {
+        let log = place.directory.join(format!("log-{levels}-{target}").replace('/', "-"));
+        std::fs::write(&log, "").unwrap();
+        // In the last case, the inner run has no terminal at stdout. It still has one at stderr.
+        let inner = listening_in(levels - 1, libc::SIGUSR1, &[]).join(" ");
+        let output = if target == "file" { format!(">>{}", log.display()) } else { String::new() };
+        let script = format!("exec {inner} {output}");
+        let mut user = User::start(&place, &[LOGRUN, "sh", "-c", &script], ALL_SHOWN);
+        let start = Instant::now();
+        while !reports(&mut user, &log).contains("ready ") {
+            assert!(start.elapsed() < TIME_MAX, "the command does not start");
+        }
+        let mut before = 0;
+        for change in 0..8 {
+            user.resize(30 + change, 100);
+            let start = Instant::now();
+            while count_of(&reports(&mut user, &log), libc::SIGWINCH) == before {
+                assert!(start.elapsed() < TIME_MAX, "no news about change {change}");
+            }
+            let total = count_of(&reports(&mut user, &log), libc::SIGWINCH);
+            assert!(total - before <= 1 + levels, "{levels} runs, {target}: {}", total - before);
+            before = total;
+        }
+        send_signal(user.process(), libc::SIGUSR1).unwrap();
+        assert_eq!(user.end().code(), Some(0));
+    }
+}
+
+/// Goal: 008/FR-006: the command learns by its own writing that nobody reads its output any more,
+/// and not by a signal that was meant for the tool. Method: close the pipe while another process
+/// writes a lot, and let the command report its signals elsewhere. The tool only gets a signal if it
+/// writes at the right moment, so this is repeated.
+#[test]
+fn a_closed_output_causes_no_additional_signal() {
+    let place = Place::new("closed-output");
+    require("yes");
+    let hear = listening_in(0, libc::SIGUSR1, &[libc::SIGCHLD]).join(" ");
+    let script = format!("yes 2>/dev/null & exec {hear} >&2");
+    let is_writing = || {
+        let name = |process: i32| std::fs::read_to_string(format!("/proc/{process}/comm"));
+        let mut processes = processes_in(&place.directory).into_iter();
+        processes.any(|process| name(process).is_ok_and(|name| name == "yes\n"))
+    };
+    for _ in 0..20 {
+        let mut command = place.logrun(&["sh", "-c", &script]);
+        let mut tool = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let mut stdout = tool.stdout.take().unwrap();
+        let stderr = Box::new(tool.stderr.take().unwrap());
+        std::io::Read::read_exact(&mut stdout, &mut [0; 100_000]).unwrap();
+        let mut listener = Listener::reading(tool, stderr);
+        drop(stdout);
+        wait_until("the end of the writer", || !is_writing());
+        send_signal(listener.target(), libc::SIGUSR1).unwrap();
+        assert_eq!(listener.next().map(|heard| heard.number), Some(libc::SIGUSR1));
+        assert_eq!(wait(&mut listener.child).code(), Some(0));
+    }
+}
+
+/// Goal: 008/SC-001: signals that were ignored when the tool started still reach the command after
+/// that has changed the settings of its terminal, also those that C libraries reserve. Method: change
+/// them on the terminal that the tool gives to the command, then send 32 to 34 and 40.
+#[test]
+fn ignored_signals_survive_new_terminal_settings() {
+    let place = Place::new("settings-ignored");
+    let hear = listening_in(0, libc::SIGUSR1, &[]).join(" ");
+    // The terminal at stdin is the real one, which the tool does not watch.
+    let script = format!("stty -echo -icanon <&2; exec {hear}");
+    let words = ["perl", SIGNALS_SCRIPT, "ignore", LOGRUN, "sh", "-c", &script];
+    let mut user = User::start(&place, &words, ALL_SHOWN);
+    user.wait_for("ready ");
+    let start = Instant::now();
+    while !user.modes().delivers_single_keys() {
+        assert!(start.elapsed() < TIME_MAX, "the tool has not taken over the settings");
+        user.look(Duration::from_millis(5));
+    }
+    for signal in [32, 33, 34, 40, libc::SIGUSR1] {
+        send_signal(user.process(), signal).unwrap();
+        user.wait_for(&format!("signal {signal} "));
+    }
+    assert_eq!(user.end().code(), Some(0));
+}
+
+/// Goal: 008/R3: a command that was started with SIGTSTP and the like ignored can still use them, and
+/// the tool is suspended with it. Method: in a shell that stops background writers, let a command
+/// set SIGTSTP back to its default, press Ctrl-Z and continue the run.
+#[test]
+fn a_run_with_ignored_signals_can_be_suspended() {
+    let place = Place::new("suspend-ignored");
+    let script = "$SIG{TSTP} = q(DEFAULT); $| = 1; print qq(started\\n); \
+        while (<STDIN>) { print qq(got $_); exit 4 if /end/ }";
+    let mut user = User::start_in_shell(&place, "--version");
+    user.wait_for("<0>");
+    user.press(b"stty tostop\n");
+    user.wait_for_calm();
+    user.screen.clear();
+    let start = format!("perl {SIGNALS_SCRIPT} ignore {LOGRUN} perl -e '{script}'\n");
+    user.press(start.as_bytes());
+    user.wait_for("started\r\n");
+    user.press(b"\x1a");
+    user.wait_for("Stopped");
+    user.wait_for("<148>");
+    user.screen.clear();
+    user.press(b"fg\n");
+    user.wait_for_calm();
+    user.press(b"end\n");
+    user.wait_for("got end");
+    user.wait_for("<4>");
+    place.record().assert_exited(4);
+}
+
+/// Goal: 008/SC-001 at a terminal: SIGWINCH, SIGCONT, SIGPIPE and SIGCHLD from another process
+/// reach the command once, in the foreground and in the background. Method: send them while the
+/// size of the window stays the same, and 200 ms after it has changed.
+#[test]
+fn requests_reach_a_command_at_a_terminal() {
+    let place = Place::new("requests");
+    let signals = [libc::SIGWINCH, libc::SIGCONT, libc::SIGPIPE, libc::SIGCHLD];
+    for end in ["", " &"] {
+        let words = listening_in(1, libc::SIGUSR1, &[])[1..].join(" ");
+        let mut user = User::start_in_shell(&place, &format!("{words}{end}"));
+        user.wait_for("ready ");
+        user.wait_for_calm();
+        let mut shell_and_runs = processes_in(&place.directory);
+        shell_and_runs.retain(|process| {
+            let name = std::fs::read_to_string(format!("/proc/{process}/comm"));
+            name.is_ok_and(|name| name == "logrun\n")
+        });
+        let [tool] = shell_and_runs[..] else { panic!("{shell_and_runs:?}") };
+        for is_resized in [false, true] {
+            if is_resized {
+                user.resize(40, 90);
+                user.wait_for_calm();
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            user.screen.clear();
+            for signal in signals {
+                send_signal(tool, signal).unwrap();
+                user.wait_for(&format!("signal {signal} 0 {tool}\r\n"));
+            }
+            user.wait_for_calm();
+            let counts = signals.map(|signal| count_of(&user.screen_text(), signal));
+            assert_eq!(counts, [1; 4], "{end:?}, {is_resized}: {}", user.screen_text());
+        }
+        send_signal(tool, libc::SIGUSR1).unwrap();
+        user.wait_for("signal 10 ");
     }
 }

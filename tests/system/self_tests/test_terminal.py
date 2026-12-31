@@ -21,7 +21,8 @@ class ProcessScreenTest(RunnerTest):
         screen.resize(100, 30)
         screen.type("echo size-$(stty size | tr ' ' x)\n")
         screen.expect(r"size-30x100\b")
-        screen.type("echo begin-$((40 + 2)); sleep 60\n")
+        # One program, so that Ctrl-C never comes while the shell is just starting `sleep`.
+        screen.type("sh -c 'echo begin-$((40 + 2)); exec sleep 60'\n")
         screen.expect("begin-42")
         screen.type("\x03")
         screen.expect(r"\^C")

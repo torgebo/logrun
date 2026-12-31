@@ -43,6 +43,7 @@ called by its full path, because not every system searches this folder.
 | C13 | In each common shell of the system: loop with Ctrl-C, pipeline that ends early, exit codes 0, 1, 126, 127 and 255 | The shell reports its name | The same status in each case |
 | C14 | A command ends with SIGSEGV while crash dumps are collected | The direct run creates one dump | One dump, and it belongs to the command |
 | C26 | A command ends by each signal that can end a program, 1 to 64. Another starts with 32 to 34 blocked | The direct run ends by the same signal | Same status, number and name in the record. The three are still blocked in the command |
+| C33 | Each of the 62 signals that a program can receive is sent to the tool alone. HUP, INT, QUIT, ABRT, TERM, TSTP, WINCH and 33 are sent from outside a PID namespace whose first process is the tool. INT and QUIT are sent to a run that has started with both ignored | In the direct run, the command receives the same signals. Seen from the namespace, the sender has the number 0 | The command receives each signal exactly once |
 
 ## Users and restricted environments
 

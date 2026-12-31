@@ -899,3 +899,138 @@ impl Drop for User {
         }
     }
 }
+
+/// Asks the kernel directly for signals. The first lines of the script say what it can do.
+pub const SIGNALS_SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/common/signals.pl");
+
+/// What a listener has been told about one signal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Heard {
+    pub number: i32,
+    pub reason: i32,
+    pub sender: i32,
+}
+
+impl Heard {
+    /// Reads a line such as `signal 15 0 4711`.
+    pub fn parse(line: &str) -> Self {
+        let numbers: Vec<i32> = line.split(' ').skip(1).map(|word| word.parse().unwrap()).collect();
+        assert_eq!(numbers.len(), 3, "{line}");
+        Self { number: numbers[0], reason: numbers[1], sender: numbers[2] }
+    }
+}
+
+/// The words that start a command which reports each signal, until a certain one arrives.
+pub fn hearing_until(marker: i32) -> Vec<String> {
+    require("perl");
+    ["perl", SIGNALS_SCRIPT, "hear", &marker.to_string()].map(str::to_owned).to_vec()
+}
+
+/// A command that reports each signal, started directly or through the tool.
+pub struct Listener {
+    /// What was started, which is the tool or the command itself.
+    pub child: Child,
+    /// The command itself.
+    pub process: i32,
+    lines: std::io::Lines<std::io::BufReader<Box<dyn std::io::Read>>>,
+}
+
+impl Listener {
+    /// Starts a command that ends with the words from `hearing_until`, and waits until it is ready.
+    pub fn start(command: &mut Command) -> Self {
+        let mut child = command.stdout(Stdio::piped()).spawn().unwrap();
+        let stdout = Box::new(child.stdout.take().unwrap());
+        Self::reading(child, stdout)
+    }
+
+    /// Reads what a command reports elsewhere, once it is ready.
+    pub fn reading(child: Child, reports: Box<dyn std::io::Read>) -> Self {
+        let mut lines = std::io::BufRead::lines(std::io::BufReader::new(reports));
+        let line = lines.next().expect("the command says that it is ready").unwrap();
+        let process = line.strip_prefix("ready ").unwrap().parse().unwrap();
+        Self { child, process, lines }
+    }
+
+    /// What was started, to which signals are sent.
+    pub fn target(&self) -> i32 {
+        self.child.id().cast_signed()
+    }
+
+    /// The next signal, or `None` after the last one. The command itself gives up after some time.
+    pub fn next(&mut self) -> Option<Heard> {
+        self.lines.next().map(|line| Heard::parse(&line.unwrap()))
+    }
+
+    /// Sends signals to what was started, each after the one before has arrived, then the marker.
+    /// Fails if the command does not receive exactly these.
+    pub fn assert_hears(&mut self, signals: &[i32], marker: i32, mut send: impl FnMut(i32, i32)) {
+        assert!(!signals.contains(&marker));
+        for signal in signals.iter().chain([&marker]) {
+            send(self.target(), *signal);
+            let heard = self.next().map(|heard| heard.number);
+            assert_eq!(heard, Some(*signal), "what arrived after signal {signal} was sent");
+        }
+        assert_eq!(self.next(), None);
+        assert_eq!(wait(&mut self.child).code(), Some(0));
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        // Only after a failure is there anything left to end.
+        if self.child.try_wait().unwrap().is_none() {
+            let _ = send_signal(self.process, libc::SIGKILL);
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+/// Sends signals that look as if their sender were outside the container.
+pub struct UnseenSender {
+    child: Child,
+    answers: std::io::Lines<std::io::BufReader<std::process::ChildStdout>>,
+}
+
+impl UnseenSender {
+    pub fn start(place: &Place) -> Self {
+        let mut command = place.command("perl");
+        command.args([SIGNALS_SCRIPT, "send"]).stdin(Stdio::piped()).stdout(Stdio::piped());
+        let mut child = command.spawn().unwrap();
+        let stdout = std::io::BufReader::new(child.stdout.take().unwrap());
+        Self { child, answers: std::io::BufRead::lines(stdout) }
+    }
+
+    /// Returns once the kernel has accepted the signal.
+    pub fn send(&mut self, process: i32, signal: i32) {
+        let line = format!("{process} {signal}\n");
+        let stdin = self.child.stdin.as_mut().unwrap();
+        std::io::Write::write_all(stdin, line.as_bytes()).unwrap();
+        assert_eq!(self.answers.next().unwrap().unwrap(), "sent", "signal {signal}");
+    }
+}
+
+impl Drop for UnseenSender {
+    fn drop(&mut self) {
+        // The end of its input ends it.
+        drop(self.child.stdin.take());
+        let _ = self.child.wait();
+    }
+}
+
+/// Does something for each value, for as many at the same time as there are processors.
+pub fn for_each_at_once<Value: Sync>(values: &[Value], action: impl Fn(&Value) + Sync) {
+    let position = std::sync::atomic::AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism().map_or(1, usize::from);
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                while let Some(value) =
+                    values.get(position.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                {
+                    action(value);
+                }
+            });
+        }
+    });
+}

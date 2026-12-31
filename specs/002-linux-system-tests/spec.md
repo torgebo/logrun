@@ -158,7 +158,7 @@ The documentation promises that the tool runs on ARM computers (aarch64) too. Th
 | C08 | Memory runs out, and the system kills first the command and, in a second run, the tool | 001/FR-004, FR-015 |
 | C09 | Tool runs in a service that ends by itself, fails, or is stopped | 001/FR-003, FR-004, FR-006 |
 | C10 | Remote login breaks off during a run | 001/FR-006, FR-012 |
-| C11 | Interrupt, suspend, resume, window size and hidden input on the system's own console, in a remote login and in a terminal multiplexer | 001/FR-006, FR-009 |
+| C11 | Interrupt, suspend, resume, window size and hidden input on the system's own console, in a remote login and in a terminal multiplexer | 001/FR-006, FR-009, 008/FR-004, FR-006 |
 | C12 | Pager and editors in the versions the system supplies | 001/FR-009, edge case on full-screen programs |
 | C13 | Loops, pipelines and exit codes in the common shells the system supplies, including its default shell | 001/FR-002, FR-004, FR-005, FR-007 |
 | C14 | Command crashes while the system collects crash dumps: exactly one dump, from the command | 001/FR-004 |
@@ -180,6 +180,7 @@ The documentation promises that the tool runs on ARM computers (aarch64) too. Th
 | C30 | Store of the first version, before Git information and environment variables could be recorded, used by 100 runs at once, one of which is killed. Every second one records its environment | 001/FR-020, 004/FR-013, 006/FR-017 |
 | C31 | Working directory in a repository on a disk that stops responding | 004/FR-008 |
 | C32 | Environment variables recorded with `--record-env`: as usual, with unusual entries, with bytes that are not text, and together with `--no-git`. Then without the flag | 006/FR-001, FR-002, FR-005, FR-007, FR-008, FR-012, FR-013, FR-021 |
+| C33 | Every signal sent to the tool alone, signals from outside the container, and signals that were ignored when the tool started | 008/FR-001 to FR-003, FR-005, FR-009, FR-014 |
 
 ### Key Entities
 
@@ -195,7 +196,7 @@ The documentation promises that the tool runs on ARM computers (aarch64) too. Th
 
 - **SC-001**: On x86_64, all corner cases pass on every supported system, apart from exclusions that the requester has approved.
 - **SC-002**: Ten complete runs in a row on x86_64 give the same results.
-- **SC-003**: Five deliberately broken versions of the tool (changed output, wrong exit code, signal not passed on, missing record, cut-off record shown as complete) are all detected, and so are two more for Git information (programs of the repository started, unknown state recorded as unchanged).
+- **SC-003**: Five deliberately broken versions of the tool (changed output, wrong exit code, signal not passed on, missing record, cut-off record shown as complete) are all detected, and so are four more: two for Git information (programs of the repository started, unknown state recorded as unchanged), one for environment variables (recorded without the flag) and one for signals (sender outside the container taken for the terminal).
 - **SC-004**: Once all images have been downloaded, a complete x86_64 run takes at most 60 minutes on a computer with 8 processor cores, the basic scenario on all systems at most 5 minutes, and one scenario on one system at most 3 minutes.
 - **SC-005**: On an emulated aarch64 system, all scenarios that do not depend on timing pass, within 2 hours.
 - **SC-006**: Every functional requirement of spec 001, and each of 003/FR-001 to FR-009, is either checked by at least one scenario or listed with a reason why not.

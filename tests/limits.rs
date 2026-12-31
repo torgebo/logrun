@@ -632,6 +632,7 @@ fn limits_are_documented_as_they_are() {
         ("Runs deleted", count(limits::SKIPPED_RUNS_MAX.into())),
         ("Output still accepted", mib(limits::LEFTOVER_SIZE_BYTES_MAX)),
         ("Check for changed", milliseconds(limits::TERMINAL_CHECK_INTERVAL_MS)),
+        ("Time in which a WINCH", milliseconds(limits::WINDOW_SIZE_NEWS_MS_MAX)),
         ("Keys passed", kib(limits::KEYS_SIZE_BYTES_MAX)),
         ("Keys passed", milliseconds(limits::KEYS_DELAY_MS)),
         ("Write to a terminal", format!("{} bytes", limits::TERMINAL_WRITE_SIZE_BYTES_MAX)),

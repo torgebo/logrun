@@ -83,6 +83,20 @@ Created by `tests/system/run --coverage`. Do not edit.
 | 006/FR-019 | C22 |
 | 006/FR-020 | Limits of the program itself. `tests/limits.rs`. |
 | 006/FR-021 | C32 |
+| 008/FR-001 | C33 |
+| 008/FR-002 | C33 |
+| 008/FR-003 | C33 |
+| 008/FR-004 | C11 |
+| 008/FR-005 | C33 |
+| 008/FR-006 | C11 |
+| 008/FR-007 | Needs a fault in the tool. `tests/storage_faults.rs` causes them. |
+| 008/FR-008 | The order of the steps does not depend on the system. `tests/signals.rs`. |
+| 008/FR-009 | C33 |
+| 008/FR-010 | Limits of the program itself. `tests/performance.rs` and `tests/limits.rs`. All other scenarios check that output and record stay the same. |
+| 008/FR-011 | The documentation is the same for all systems. `tests/limits.rs` compares README and contract. |
+| 008/FR-012 | The same. |
+| 008/FR-013 | The documentation is the same for all systems. Checked by review. |
+| 008/FR-014 | C33 |
 
 Every scenario that compares a command with a direct run also checks 001/FR-003, 001/FR-004, 001/FR-010, 001/FR-012, 001/FR-013, 001/FR-014, 001/FR-017, 001/FR-021, 001/FR-023.
 
@@ -122,6 +136,7 @@ Every scenario that compares a command with a direct run also checks 001/FR-003,
 | C30 store of an earlier version | 100 runs, one is killed |
 | C31 repository on a stopped disk | disk stops before the run |
 | C32 environment variables | as usual, unusual entries, bytes that are not text, without the flag, both flags |
+| C33 signals from others | signals 1 to 64, from outside a container, ignored at the start |
 
 ## Exclusions
 

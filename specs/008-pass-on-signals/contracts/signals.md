@@ -15,6 +15,7 @@ for the known limits below become part of [cli.md](../../001-command-capture/con
 | INT, QUIT, TSTP | Keyboard | Once, from the system |
 | HUP | Terminal that is closed | Once: from the system, or from `logrun` if that leads the session |
 | CONT | Shell, with `fg` or `bg` after both were suspended | Once |
+| CONT | Shell that also sends it with `fg` if the job is running already, such as Bash 5.3 | Twice: the shell sends it to the whole process group (known limit) |
 | WINCH | Changed window size | Once from the system, and once more from each `logrun` that shows the output |
 | ALRM, VTALRM, PROF | Timer from before the start of `logrun` | Once, from `logrun` |
 | KILL, STOP | Any | Not at all. No program can receive them (known limit) |

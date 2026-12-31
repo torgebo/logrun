@@ -3,7 +3,8 @@
 
 mod common;
 
-use common::{ALL_SHOWN, LOGRUN, Place, Repository, User};
+use common::{ALL_SHOWN, Heard, LOGRUN, Listener, Place, Repository, SIGNALS_SCRIPT};
+use common::{UnseenSender, User, for_each_at_once, hearing_until};
 use common::{exists, processes_in, require, run, text, wait, wait_until};
 use logrun::platform::command::send_signal;
 use logrun::platform::database::Access;
@@ -548,4 +549,363 @@ os.execvp(sys.argv[1], sys.argv[1:])";
     assert_eq!(text(&output.stderr), "");
     let record = place.last_git_record();
     assert_eq!((record.lookup.as_str(), record.modified), ("complete", Some(false)));
+}
+
+/// All signals that a program can receive.
+fn catchable() -> Vec<i32> {
+    (1..=64).filter(|signal| ![libc::SIGKILL, libc::SIGSTOP].contains(signal)).collect()
+}
+
+/// The signals to send one after the other, and the one that shows that nothing else arrives.
+fn all_with_markers() -> [(Vec<i32>, i32); 2] {
+    let (all, last) = (catchable(), 64);
+    [(all.into_iter().filter(|signal| *signal != last).collect(), last), (vec![last], 63)]
+}
+
+/// Goal: the tests of signals can see and send every one. Method: without the tool, send each
+/// signal to a command that reports them: from this process, from a sender that cannot be seen, and
+/// after all signals have been ignored.
+#[test]
+fn listeners_report_every_signal() {
+    let place = Place::new("listeners");
+    let mut unseen = UnseenSender::start(&place);
+    for (signals, marker) in all_with_markers() {
+        let words = hearing_until(marker);
+        let mut listener = Listener::start(place.command(&words[0]).args(&words[1..]));
+        assert_eq!(listener.process, listener.target());
+        listener.assert_hears(&signals, marker, |process, signal| {
+            send_signal(process, signal).unwrap();
+        });
+        let mut ignoring = place.command("perl");
+        ignoring.args([SIGNALS_SCRIPT, "ignore"]).args(&words);
+        let mut listener = Listener::start(&mut ignoring);
+        listener.assert_hears(&signals, marker, |process, signal| unseen.send(process, signal));
+    }
+    let own = std::process::id().cast_signed();
+    let words = hearing_until(64);
+    let mut listener = Listener::start(place.command(&words[0]).args(&words[1..]));
+    send_signal(listener.process, libc::SIGINT).unwrap();
+    assert_eq!(listener.next(), Some(Heard { number: libc::SIGINT, reason: 0, sender: own }));
+    unseen.send(listener.process, libc::SIGINT);
+    assert_eq!(listener.next(), Some(Heard { number: libc::SIGINT, reason: -1, sender: 0 }));
+}
+
+/// Goal: 008/FR-002: a signal from outside a container reaches the command once, although the tool
+/// cannot see its sender. This includes those that a terminal sends to all programs itself. Method:
+/// send the usual signals with the process number 0 to the tool alone.
+#[test]
+fn signals_from_outside_a_container_are_passed_on() {
+    let place = Place::new("from-outside");
+    let mut unseen = UnseenSender::start(&place);
+    let mut signals: Vec<i32> = SIGNALS.iter().map(|(signal, _)| *signal).collect();
+    signals.extend([libc::SIGTSTP, libc::SIGTTIN, libc::SIGTTOU]);
+    let marker = libc::SIGXFSZ;
+    for signal in signals {
+        let mut listener = Listener::start(&mut place.logrun(&hearing_until(marker)));
+        listener.assert_hears(&[signal], marker, |tool, signal| unseen.send(tool, signal));
+    }
+}
+
+/// Goal: 008/FR-001, FR-003 and SC-001: each signal that is sent to the tool alone reaches the
+/// command exactly once, and does not end the tool. Method: send all of them one after the other,
+/// in 10 runs from this process and in 10 from a sender that the tool cannot see.
+#[test]
+fn every_signal_reaches_the_command_once() {
+    let place = Place::new("every-once");
+    let trials: Vec<usize> = (0..20).collect();
+    for_each_at_once(&trials, |trial| {
+        let mut unseen = UnseenSender::start(&place);
+        for (signals, marker) in all_with_markers() {
+            let mut listener = Listener::start(&mut place.logrun(&hearing_until(marker)));
+            listener.assert_hears(&signals, marker, |tool, signal| match trial % 2 {
+                0 => send_signal(tool, signal).unwrap(),
+                _ => unseen.send(tool, signal),
+            });
+        }
+    });
+    let complete = "SELECT count(*) FROM runs WHERE recording = 'complete' AND exit_code = 0";
+    assert_eq!(place.number(complete), 40);
+}
+
+/// Goal: 008/FR-009: signals that were ignored when the tool started reach a command that expects
+/// them, as in a direct run. Method: the same with all signals ignored.
+#[test]
+fn ignored_signals_reach_a_command_that_expects_them() {
+    let place = Place::new("ignored-once");
+    for (signals, marker) in all_with_markers() {
+        let mut command = place.command("perl");
+        command.args([SIGNALS_SCRIPT, "ignore", LOGRUN]).args(hearing_until(marker));
+        let mut listener = Listener::start(&mut command);
+        listener.assert_hears(&signals, marker, |tool, signal| {
+            send_signal(tool, signal).unwrap();
+        });
+    }
+}
+
+/// Goal: signals that arrive at almost the same time are all passed on, and real-time signals as
+/// often as they were sent. Method: send several to a running tool and to one that cannot react.
+#[test]
+fn many_signals_at_once_all_arrive() {
+    let place = Place::new("at-once");
+    let signals = [1, 2, 3, 6, 10, 15, 24, 33, 40, 40, 40, 50, 62];
+    for is_stopped in [false, true] {
+        let mut listener = Listener::start(&mut place.logrun(&hearing_until(64)));
+        let tool = listener.target();
+        if is_stopped {
+            send_signal(tool, libc::SIGSTOP).unwrap();
+            wait_until("the tool to stop", || process_state(tool) == Some('T'));
+        }
+        for signal in signals {
+            send_signal(tool, signal).unwrap();
+        }
+        if is_stopped {
+            send_signal(tool, libc::SIGCONT).unwrap();
+        }
+        let mut arrived = Vec::new();
+        while arrived.len() < signals.len() {
+            let heard = listener.next().expect("more signals").number;
+            // The command may be told that the tool was continued.
+            arrived.extend(Some(heard).filter(|number| *number != libc::SIGCONT));
+        }
+        arrived.sort_unstable();
+        assert_eq!(arrived, signals, "stopped: {is_stopped}");
+        listener.assert_hears(&[], 64, |tool, marker| send_signal(tool, marker).unwrap());
+    }
+}
+
+/// What a signal has done to a program.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Effect {
+    Killed(i32),
+    Stopped,
+    None,
+}
+
+/// Goal: 008/FR-005 and SC-002: the caller sees the same as in a direct run, nothing is left, and
+/// the record names the signal. Method: send each signal to `sleep`, directly and through the tool.
+/// A limit of one byte keeps the system from creating crash dumps, see above.
+#[test]
+fn every_signal_has_the_same_effect_as_in_a_direct_run() {
+    let base = Place::new("same-effect");
+    require("prlimit");
+    let words = ["sh", "-c", "prlimit --core=1 --pid $$; echo $$; exec sleep 60"];
+    for_each_at_once(&catchable(), |signal| {
+        let signal = *signal;
+        let place = Place { directory: base.directory.join(signal.to_string()) };
+        std::fs::create_dir(&place.directory).unwrap();
+        let effect_on = |command: &mut Command, expected: Option<Effect>| {
+            let (mut child, process) = start(command);
+            wait_for_sleep(process);
+            let target = child.id().cast_signed();
+            send_signal(target, signal).unwrap();
+            if !HARMLESS.contains(&signal) {
+                return Effect::Killed(wait(&mut child).signal().unwrap());
+            }
+            let has_stopped = || [target, process].map(process_state) == [Some('T'); 2];
+            if expected == Some(Effect::Stopped) {
+                wait_until("tool and command to stop", has_stopped);
+            }
+            std::thread::sleep(Duration::from_millis(200));
+            let effect = if has_stopped() { Effect::Stopped } else { Effect::None };
+            send_signal(target, libc::SIGCONT).unwrap();
+            send_signal(target, libc::SIGTERM).unwrap();
+            assert_eq!(wait(&mut child).signal(), Some(libc::SIGTERM), "after signal {signal}");
+            effect
+        };
+        let direct = effect_on(place.command(words[0]).args(&words[1..]), None);
+        let effect = effect_on(&mut place.logrun(&words), Some(direct));
+        assert_eq!(effect, direct, "signal {signal}");
+        let end = if let Effect::Killed(signal) = direct { signal } else { libc::SIGTERM };
+        place.record().assert_killed(end.into(), signal_name(end));
+        assert_eq!(place.record().recording, "complete");
+        assert_eq!(processes_in(&place.directory), [0; 0], "signal {signal}");
+    });
+}
+
+/// The process with this name that a test has started in its folder.
+fn process_named(place: &Place, wanted: &str) -> i32 {
+    let mut found = None;
+    let name = |process: i32| std::fs::read_to_string(format!("/proc/{process}/comm"));
+    wait_until("a process", || {
+        let mut processes = processes_in(&place.directory).into_iter();
+        let is_wanted = |process: &i32| name(*process).is_ok_and(|name| name.trim() == wanted);
+        found = processes.find(is_wanted);
+        found.is_some()
+    });
+    found.unwrap()
+}
+
+/// Goal: 008/FR-008: after the end of the command, HUP, INT, QUIT, TERM and ABRT end the wait for
+/// output of others, and no signal ends the tool in another way. Those that were ignored at the
+/// start change nothing. Method: leave a process behind that holds the output open, and send each
+/// signal. The five that end the wait are sent once more with all signals ignored.
+#[test]
+fn signals_after_the_end_of_the_command() {
+    const ENDING: [i32; 5] =
+        [libc::SIGHUP, libc::SIGINT, libc::SIGQUIT, libc::SIGABRT, libc::SIGTERM];
+    let base = Place::new("after-end");
+    require("bash");
+    let script = "echo $$; sleep 60 & exit 6";
+    let ignored = ENDING.map(|signal| (signal, true));
+    let cases: Vec<_> = catchable().into_iter().map(|signal| (signal, false)).collect();
+    for_each_at_once(&[&cases[..], &ignored].concat(), |(signal, is_ignored)| {
+        let name = format!("{signal}-{is_ignored}");
+        let place = Place { directory: base.directory.join(&name) };
+        std::fs::create_dir(&place.directory).unwrap();
+        let mut command = place.logrun(&["bash", "-c", script]);
+        if *is_ignored {
+            command = place.command("perl");
+            command.args([SIGNALS_SCRIPT, "ignore", LOGRUN, "bash", "-c", script]);
+        }
+        let (mut tool, process) = start(&mut command);
+        wait_until("the end of the command", || !exists(process));
+        std::thread::sleep(Duration::from_millis(50));
+        send_signal(tool.id().cast_signed(), *signal).unwrap();
+        let background = process_named(&place, "sleep");
+        if *is_ignored || !ENDING.contains(signal) {
+            std::thread::sleep(Duration::from_millis(100));
+            assert_eq!(tool.try_wait().unwrap(), None, "{name}");
+            // Some of the signals may have suspended it.
+            send_signal(tool.id().cast_signed(), libc::SIGCONT).unwrap();
+            send_signal(background, libc::SIGKILL).unwrap();
+        }
+        assert_eq!(wait(&mut tool).code(), Some(6), "{name}");
+        place.record().assert_exited(6);
+        assert_eq!(place.record().recording, "complete", "{name}");
+        // Has ended already if the signal had no effect.
+        let _ = send_signal(background, libc::SIGKILL);
+    });
+}
+
+/// Goal: a second ABRT after the end of the command also stops waiting for a reader that has
+/// stopped reading. Method: a command writes more than fits into the pipe that nobody reads.
+#[test]
+fn a_second_abort_ends_the_wait_for_a_reader() {
+    let place = Place::new("second-abort");
+    let script = "echo $$; head -c 100000 /dev/zero; exit 6";
+    let (mut tool, command) = start(&mut place.logrun(&["sh", "-c", script]));
+    wait_until("the end of the command", || !exists(command));
+    for _ in 0..2 {
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(tool.try_wait().unwrap(), None);
+        send_signal(tool.id().cast_signed(), libc::SIGABRT).unwrap();
+    }
+    assert_eq!(wait(&mut tool).code(), Some(6));
+    place.record().assert_exited(6);
+}
+
+/// Goal: after the end of the command, the tool can still be suspended. Method: in a shell, leave a
+/// process behind, send each stopping signal to the tool alone, and continue it with `fg`.
+#[test]
+fn a_waiting_tool_can_be_suspended() {
+    let base = Place::new("suspended-late");
+    let signals = [libc::SIGTSTP, libc::SIGTTIN, libc::SIGTTOU];
+    for_each_at_once(&signals, |signal| {
+        let place = Place { directory: base.directory.join(signal.to_string()) };
+        std::fs::create_dir(&place.directory).unwrap();
+        let mut user = User::start_in_shell(&place, "sh -c 'sleep 60 & echo over.; exit 4'");
+        // The first time, the shell shows the words as they were typed.
+        user.wait_for("over.\r\n");
+        let tool = process_named(&place, "logrun");
+        let parent = |process: i32| -> Option<i32> {
+            let stat = std::fs::read_to_string(format!("/proc/{process}/stat")).ok()?;
+            stat.rsplit(") ").next()?.split(' ').nth(1)?.parse().ok()
+        };
+        wait_until("the end of the command", || {
+            !processes_in(&place.directory).into_iter().any(|process| parent(process) == Some(tool))
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        user.screen.clear();
+        send_signal(tool, *signal).unwrap();
+        user.wait_for("Stopped");
+        user.wait_for(&format!("<{}>", 128 + signal));
+        user.screen.clear();
+        user.press(b"fg\n");
+        send_signal(process_named(&place, "sleep"), libc::SIGKILL).unwrap();
+        user.wait_for("<4>");
+        place.record().assert_exited(4);
+    });
+}
+
+/// Goal: SIGABRT and a real-time signal are never lost either, no matter how early they arrive.
+/// Method: as for SIGTERM above, without crash dumps, which can take seconds.
+#[test]
+fn early_signals_of_other_kinds_are_not_lost() {
+    let place = Place::new("early-others");
+    run(&mut place.logrun(&["true"]));
+    let script = "prlimit --core=1 --pid $$; echo $$; exec \"$@\"";
+    let cases: Vec<(i32, u64)> =
+        [libc::SIGABRT, 40].iter().flat_map(|signal| (0..40).map(|n| (*signal, n))).collect();
+    require("prlimit");
+    for_each_at_once(&cases, |(signal, number)| {
+        let mut command = place.command("sh");
+        command.args(["-c", script, "sh", LOGRUN, "sleep", "20"]);
+        let (mut tool, _) = start(command.env("LOGRUN_GIT_WAIT_MS_MAX", "0"));
+        std::thread::sleep(Duration::from_micros(number * 200));
+        send_signal(tool.id().cast_signed(), *signal).unwrap();
+        assert_eq!(wait(&mut tool).signal(), Some(*signal), "attempt {number}");
+    });
+    let killed = place.number("SELECT count(*) FROM runs WHERE signal_number IN (6, 40)");
+    assert!(killed > 5, "{killed}");
+    assert_eq!(processes_in(&place.directory), [0; 0]);
+}
+
+/// Goal: 008/R4 and R5: the main thread blocks exactly the signals that are read from a descriptor,
+/// also after the command has been started, and the storage thread receives none. Method: look at
+/// both threads, with the usual signals and with 32 to 34 and all others ignored at the start.
+#[test]
+fn threads_block_what_they_do_not_handle() {
+    const ALL: u64 = !(1 << (libc::SIGKILL - 1) | 1 << (libc::SIGSTOP - 1));
+    const CHILD: u64 = 1 << (libc::SIGCHLD - 1);
+    let place = Place::in_memory("threads");
+    let faults = [libc::SIGILL, libc::SIGTRAP, libc::SIGABRT, libc::SIGBUS, libc::SIGFPE];
+    let faults = faults.iter().chain(&[libc::SIGSEGV, libc::SIGSYS]);
+    let faults = faults.fold(0_u64, |mask, signal| mask | 1 << (signal - 1));
+    let hear = hearing_until(libc::SIGTERM);
+    for (prefix, expected) in [(&[][..], faults), (&["ignore"], ALL & !CHILD)] {
+        let mut command = place.logrun(&hear);
+        if !prefix.is_empty() {
+            command = place.command("perl");
+            command.arg(SIGNALS_SCRIPT).args(prefix).arg(LOGRUN).args(&hear);
+        }
+        let mut listener = Listener::start(&mut command);
+        wait_until("the start of the recording", || place.store_path().exists());
+        let tool = listener.target();
+        let blocked_by = |thread: i32| {
+            let path = format!("/proc/{tool}/task/{thread}/status");
+            let status = std::fs::read_to_string(path).unwrap();
+            let line = status.lines().find_map(|line| line.strip_prefix("SigBlk:")).unwrap();
+            u64::from_str_radix(line.trim(), 16).unwrap()
+        };
+        let threads: Vec<i32> = std::fs::read_dir(format!("/proc/{tool}/task"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_str().unwrap().parse().unwrap())
+            .collect();
+        assert_eq!(threads.len(), 2, "{threads:?}");
+        for thread in threads {
+            let expected = if thread == tool { expected } else { ALL };
+            assert_eq!(blocked_by(thread), expected, "{prefix:?}: {:x}", blocked_by(thread));
+        }
+        listener.assert_hears(&[], libc::SIGTERM, |tool, marker| {
+            send_signal(tool, marker).unwrap();
+        });
+    }
+}
+
+/// Goal: 008 story 3, scenario 2: SIGCONT that is sent to the tool alone continues a command that is
+/// stopped, and arrives once. Method: stop the command, wait until the tool has stopped too, and
+/// send the signal to the tool.
+#[test]
+fn a_stopped_command_is_continued_and_told_once() {
+    let place = Place::new("continued-alone");
+    let mut listener = Listener::start(&mut place.logrun(&hearing_until(64)));
+    let (tool, command) = (listener.target(), listener.process);
+    for _ in 0..5 {
+        send_signal(command, libc::SIGSTOP).unwrap();
+        wait_until("the tool to stop", || process_state(tool) == Some('T'));
+        assert_eq!(process_state(command), Some('T'));
+        send_signal(tool, libc::SIGCONT).unwrap();
+        assert_eq!(listener.next().map(|heard| heard.number), Some(libc::SIGCONT));
+    }
+    listener.assert_hears(&[], 64, |tool, marker| send_signal(tool, marker).unwrap());
 }

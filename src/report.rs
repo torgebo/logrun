@@ -209,8 +209,9 @@ pub fn stop_on_failed_assertions() {
     assert!(allocator::GUARD.permits());
 }
 
-/// Fails an assertion if a test asks for it.
+/// Fails an assertion or crashes if a test asks for it.
 pub fn check_injected_assertion() {
+    fault::check_injected_crash();
     // With values in its message, which is put together in newly allocated memory.
     assert_eq!(fault::check(fault::Call::Assertion), Ok(()), "a test asked for this failure");
 }

@@ -255,7 +255,7 @@ impl Child {
         let mut status: c_int = 0;
         let options = libc::WNOHANG | libc::WUNTRACED | libc::WCONTINUED;
         // SAFETY: the status is written to a valid place.
-        let process = call(Call::Control, || unsafe {
+        let process = call(Call::Wait, || unsafe {
             libc::waitpid(self.process, &raw mut status, options) as isize
         })?;
         if process == 0 {
