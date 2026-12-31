@@ -488,6 +488,13 @@ fn keys_reach_the_lookup() {
     repository.block(".git/config");
     let folder = repository.directory.to_str().unwrap();
     let mut user = User::start_in_shell(&place, "--version");
+    let shell = user.process();
+    // The shell waits for the tool alone. The helper and Git end or stop at almost the same time.
+    let others = || {
+        let mut processes = processes_in(&repository.directory);
+        processes.retain(|process| *process != shell);
+        processes
+    };
     user.wait_for("<0>");
     user.press(format!("cd '{folder}'; export LOGRUN_GIT_WAIT_MS_MAX=2000\n").as_bytes());
     user.screen.clear();
@@ -497,17 +504,17 @@ fn keys_reach_the_lookup() {
     user.wait_for("<130>");
     assert!(!user.shows("started"), "{}", user.screen_text());
     assert!(!place.store_path().exists());
+    wait_until("the end of the first lookup", || others().is_empty());
     user.screen.clear();
     user.press(format!("{LOGRUN} echo sta''rted\n").as_bytes());
     wait_for_lookup(&repository);
     user.press(b"\x1a");
     user.wait_for("Stopped");
     user.wait_for("<148>");
-    // The shell itself is in the folder too.
-    let others = processes_in(&repository.directory);
-    let states = others.iter().filter(|process| **process != user.process());
-    assert!(states.clone().count() >= 3, "the tool, the helper and Git");
-    assert!(states.map(|process| process_state(*process)).all(|state| state == Some('T')));
+    let suspended = others();
+    assert!(suspended.len() >= 3, "the tool, the helper and Git");
+    let is_stopped = |process: &i32| process_state(*process) == Some('T');
+    wait_until("all of them to stop", || suspended.iter().all(is_stopped));
     user.screen.clear();
     user.press(b"fg\n");
     user.wait_for("started");
