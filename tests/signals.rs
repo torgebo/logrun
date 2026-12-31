@@ -37,6 +37,13 @@ fn start(command: &mut Command) -> (Child, i32) {
     (child, process)
 }
 
+/// Waits until a shell has replaced itself with `sleep`. Before that, signals can get lost: `bash` and
+/// the shell of Alpine ignore SIGQUIT, and start the program without this setting.
+fn wait_for_sleep(process: i32) {
+    let name = || std::fs::read_to_string(format!("/proc/{process}/comm"));
+    wait_until("the shell to become `sleep`", || name().is_ok_and(|name| name == "sleep\n"));
+}
+
 fn process_state(process: i32) -> Option<char> {
     let status = std::fs::read_to_string(format!("/proc/{process}/stat")).ok()?;
     status.rsplit(") ").next()?.chars().next()
@@ -51,6 +58,7 @@ fn signals_from_other_processes_are_passed_on() {
     for (signal, name) in SIGNALS {
         let script = "ulimit -c 0; echo $$; exec sleep 60";
         let (mut tool, command) = start(&mut place.logrun(&["sh", "-c", script]));
+        wait_for_sleep(command);
         send_signal(tool.id().cast_signed(), signal).unwrap();
         let status = wait(&mut tool);
         assert_eq!(status.signal(), Some(signal), "{name}");
@@ -379,6 +387,7 @@ fn every_signal_ends_the_tool_like_the_command() {
         direct.args(&arguments[1..]);
         let ends_by = |command: &mut Command| {
             let (mut child, process) = start(command);
+            wait_for_sleep(process);
             send_signal(process, signal).unwrap();
             wait(&mut child)
         };
